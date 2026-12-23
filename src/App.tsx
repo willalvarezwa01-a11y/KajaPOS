@@ -173,6 +173,10 @@ function KajaPOSApp() {
 
   // Startup Firebase connectivity check + Auth state listener
   useEffect(() => {
+    if (!auth) {
+      setAuthReady(true);
+      return;
+    }
     testConnection().catch(() => {});
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);

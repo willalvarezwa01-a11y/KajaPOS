@@ -27,8 +27,16 @@ import type {
 } from '../types/pos';
 import { SUPER_ADMIN_EMAIL } from '../utils/posMath';
 
+function requireDb() {
+  if (!db) {
+    throw new Error('Firebase no está configurado en este entorno.');
+  }
+  return db;
+}
+
 export async function ensureAdminMarker(uid: string, email: string) {
   if (email.toLowerCase() !== SUPER_ADMIN_EMAIL.toLowerCase()) return;
+  if (!db) return;
   const path = `admins/${uid}`;
   try {
     const ref = doc(db, 'admins', uid);
@@ -42,6 +50,7 @@ export async function ensureAdminMarker(uid: string, email: string) {
 }
 
 export async function fetchAllTenantsForAdmin(): Promise<Tenant[]> {
+  if (!db) return [];
   const path = 'tenants';
   try {
     const q = query(collection(db, path), limit(100));
@@ -53,6 +62,7 @@ export async function fetchAllTenantsForAdmin(): Promise<Tenant[]> {
 }
 
 export async function fetchUserTenants(uid: string): Promise<Tenant[]> {
+  if (!db) return [];
   const path = 'tenants';
   try {
     const q = query(collection(db, path), where('ownerUid', '==', uid), limit(25));
@@ -67,6 +77,7 @@ export function subscribeTenantLicense(
   tenantId: string,
   onUpdate: (tenant: Tenant | null) => void
 ): Unsubscribe {
+  if (!db) return () => {};
   const path = `tenants/${tenantId}`;
   return onSnapshot(
     doc(db, 'tenants', tenantId),
@@ -86,19 +97,20 @@ export function subscribeTenantLicense(
 export async function saveTenantToCloud(tenant: Tenant, ownerMember?: TenantMember) {
   const path = `tenants/${tenant.id}`;
   try {
+    const firestore = requireDb();
     const { id, ...payload } = tenant;
     const cleanPayload: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(payload)) {
       if (v !== undefined) cleanPayload[k] = v;
     }
     if (ownerMember) {
-      const batch = writeBatch(db);
-      batch.set(doc(db, 'tenants', id), cleanPayload);
+      const batch = writeBatch(firestore);
+      batch.set(doc(firestore, 'tenants', id), cleanPayload);
       const { id: memberId, ...memberData } = ownerMember;
-      batch.set(doc(db, 'tenants', id, 'members', memberId), memberData);
+      batch.set(doc(firestore, 'tenants', id, 'members', memberId), memberData);
       await batch.commit();
     } else {
-      await setDoc(doc(db, 'tenants', id), cleanPayload);
+      await setDoc(doc(firestore, 'tenants', id), cleanPayload);
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -109,6 +121,7 @@ export function subscribeAllTenantsForAdmin(
   onUpdate: (tenants: Tenant[]) => void,
   onError?: (error: unknown) => void
 ): Unsubscribe {
+  if (!db) return () => {};
   const path = 'tenants';
   const q = query(collection(db, path), limit(100));
   return onSnapshot(
@@ -144,11 +157,12 @@ export async function updateTenantStatusCloud(
 ) {
   const path = `tenants/${tenantId}`;
   try {
+    const firestore = requireDb();
     const cleanPatch: Record<string, unknown> = { updatedAt: new Date().toISOString() };
     for (const [k, v] of Object.entries(patch)) {
       if (v !== undefined) cleanPatch[k] = v;
     }
-    await updateDoc(doc(db, 'tenants', tenantId), cleanPatch);
+    await updateDoc(doc(firestore, 'tenants', tenantId), cleanPatch);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -157,7 +171,8 @@ export async function updateTenantStatusCloud(
 export async function deleteTenantCloud(tenantId: string) {
   const path = `tenants/${tenantId}`;
   try {
-    await deleteDoc(doc(db, 'tenants', tenantId));
+    const firestore = requireDb();
+    await deleteDoc(doc(firestore, 'tenants', tenantId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -166,14 +181,15 @@ export async function deleteTenantCloud(tenantId: string) {
 export async function loadTenantDatabaseFromCloud(tenantId: string) {
   const base = `tenants/${tenantId}`;
   try {
+    const firestore = requireDb();
     const [prodSnap, custSnap, saleSnap, credSnap, paySnap, memSnap, setSnap] = await Promise.all([
-      getDocs(query(collection(db, base, 'products'), limit(200))),
-      getDocs(query(collection(db, base, 'customers'), limit(200))),
-      getDocs(query(collection(db, base, 'sales'), limit(200))),
-      getDocs(query(collection(db, base, 'credits'), limit(200))),
-      getDocs(query(collection(db, base, 'payments'), limit(200))),
-      getDocs(query(collection(db, base, 'members'), limit(50))),
-      getDoc(doc(db, base, 'settings', 'payment')),
+      getDocs(query(collection(firestore, base, 'products'), limit(200))),
+      getDocs(query(collection(firestore, base, 'customers'), limit(200))),
+      getDocs(query(collection(firestore, base, 'sales'), limit(200))),
+      getDocs(query(collection(firestore, base, 'credits'), limit(200))),
+      getDocs(query(collection(firestore, base, 'payments'), limit(200))),
+      getDocs(query(collection(firestore, base, 'members'), limit(50))),
+      getDoc(doc(firestore, base, 'settings', 'payment')),
     ]);
 
     return {
@@ -197,12 +213,13 @@ export async function upsertTenantDoc<T extends { id: string }>(
 ) {
   const path = `tenants/${tenantId}/${subcollection}/${item.id}`;
   try {
+    const firestore = requireDb();
     const { id, ...raw } = item;
     const data: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(raw)) {
       if (v !== undefined) data[k] = v;
     }
-    await setDoc(doc(db, 'tenants', tenantId, subcollection, id), data);
+    await setDoc(doc(firestore, 'tenants', tenantId, subcollection, id), data);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -215,7 +232,8 @@ export async function deleteTenantDoc(
 ) {
   const path = `tenants/${tenantId}/${subcollection}/${docId}`;
   try {
-    await deleteDoc(doc(db, 'tenants', tenantId, subcollection, docId));
+    const firestore = requireDb();
+    await deleteDoc(doc(firestore, 'tenants', tenantId, subcollection, docId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -224,7 +242,8 @@ export async function deleteTenantDoc(
 export async function savePaymentSettingsCloud(tenantId: string, settings: PaymentSettings) {
   const path = `tenants/${tenantId}/settings/payment`;
   try {
-    await setDoc(doc(db, 'tenants', tenantId, 'settings', 'payment'), settings);
+    const firestore = requireDb();
+    await setDoc(doc(firestore, 'tenants', tenantId, 'settings', 'payment'), settings);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -233,19 +252,20 @@ export async function savePaymentSettingsCloud(tenantId: string, settings: Payme
 export async function savePublicCatalogCloud(catalog: PublicCatalog) {
   const path = `publicCatalogs/${catalog.id}`;
   try {
+    const firestore = requireDb();
     const { id, ...raw } = catalog;
     const data: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(raw)) {
       if (v !== undefined) data[k] = v;
     }
-    await setDoc(doc(db, 'publicCatalogs', id), data);
+    await setDoc(doc(firestore, 'publicCatalogs', id), data);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
 export async function fetchPublicCatalogCloud(tenantId: string): Promise<PublicCatalog | null> {
-  const path = `publicCatalogs/${tenantId}`;
+  if (!db) return null;
   try {
     const snap = await getDoc(doc(db, 'publicCatalogs', tenantId));
     if (!snap.exists()) return null;

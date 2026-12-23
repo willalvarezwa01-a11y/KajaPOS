@@ -150,6 +150,10 @@ export function AdminApp() {
 
   // Listen to Firebase Auth state and require super admin email for cloud access
   useEffect(() => {
+    if (!auth) {
+      setAuthReady(true);
+      return;
+    }
     testConnection().catch(() => {});
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
