@@ -1,0 +1,6 @@
+{
+  "name": "KajaPOS",
+  "description": "Sistema de punto de venta multi-empresa con licencias web revocables, bases de datos independientes, inventario, créditos, abonos y pasarela de pagos para Android, iPhone y PC.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

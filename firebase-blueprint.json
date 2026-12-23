@@ -1,0 +1,208 @@
+{
+  "entities": {
+    "Tenant": {
+      "title": "Tenant",
+      "description": "Negocio independiente con licencia web revocable y base de datos aislada.",
+      "type": "object",
+      "properties": {
+        "businessName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "licenseKey": { "type": "string", "pattern": "^KJ-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$", "maxLength": 17 },
+        "status": { "type": "string", "enum": ["active", "suspended", "expired"] },
+        "plan": { "type": "string", "enum": ["mensual", "anual", "vitalicio"] },
+        "ownerEmail": { "type": "string", "maxLength": 120 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "maxUsers": { "type": "number" },
+        "currency": { "type": "string", "enum": ["MXN", "USD", "COP", "ARS", "EUR"] },
+        "monthlyFee": { "type": "number" },
+        "expiresAt": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessName", "licenseKey", "status", "plan", "ownerEmail", "ownerUid", "maxUsers", "currency", "expiresAt", "createdAt", "updatedAt"]
+    },
+    "TenantMember": {
+      "title": "TenantMember",
+      "description": "Usuario autorizado dentro de una base de datos de negocio independiente.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 120 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["owner", "manager", "cashier"] },
+        "active": { "type": "boolean" },
+        "pin": { "type": "string", "maxLength": 6 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "name", "role", "active", "createdAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Producto o servicio del inventario aislado del negocio.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "sku": { "type": "string", "maxLength": 40 },
+        "category": { "type": "string", "maxLength": 40 },
+        "cost": { "type": "number" },
+        "price": { "type": "number" },
+        "stock": { "type": "number" },
+        "minStock": { "type": "number" },
+        "imageUrl": { "type": "string", "maxLength": 300 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "sku", "category", "cost", "price", "stock", "minStock", "active", "createdAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Cliente del negocio con línea de crédito y datos de contacto aislados.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "email": { "type": "string", "maxLength": 120 },
+        "creditLimit": { "type": "number" },
+        "usedCredit": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "phone", "creditLimit", "usedCredit", "createdAt"]
+    },
+    "Sale": {
+      "title": "Sale",
+      "description": "Venta registrada en caja de contado o a crédito.",
+      "type": "object",
+      "properties": {
+        "folio": { "type": "string", "maxLength": 32 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 100 },
+        "customerPhone": { "type": "string", "maxLength": 30 },
+        "cashierName": { "type": "string", "maxLength": 80 },
+        "cashierUid": { "type": "string", "maxLength": 128 },
+        "subtotal": { "type": "number" },
+        "discount": { "type": "number" },
+        "tax": { "type": "number" },
+        "total": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["efectivo", "tarjeta", "pasarela", "transferencia", "credito"] },
+        "status": { "type": "string", "enum": ["completada", "credito_activo", "cancelada"] },
+        "itemCount": { "type": "number" },
+        "itemsSummary": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["folio", "customerName", "cashierName", "cashierUid", "subtotal", "discount", "tax", "total", "paymentMethod", "status", "itemCount", "createdAt"]
+    },
+    "CreditAccount": {
+      "title": "CreditAccount",
+      "description": "Cuenta de crédito con plan de abonos y saldo pendiente.",
+      "type": "object",
+      "properties": {
+        "saleFolio": { "type": "string", "maxLength": 32 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 100 },
+        "principal": { "type": "number" },
+        "downPayment": { "type": "number" },
+        "interestRate": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "balance": { "type": "number" },
+        "frequency": { "type": "string", "enum": ["semanal", "quincenal", "mensual"] },
+        "installmentCount": { "type": "number" },
+        "installmentAmount": { "type": "number" },
+        "nextDueDate": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["activo", "vencido", "liquidado"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["saleFolio", "customerId", "customerName", "principal", "downPayment", "interestRate", "totalAmount", "paidAmount", "balance", "frequency", "installmentCount", "installmentAmount", "nextDueDate", "status", "createdAt", "updatedAt"]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Abono aplicado a un crédito o cobro vía pasarela.",
+      "type": "object",
+      "properties": {
+        "creditId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 100 },
+        "amount": { "type": "number" },
+        "method": { "type": "string", "enum": ["efectivo", "tarjeta", "stripe", "mercadopago", "transferencia"] },
+        "reference": { "type": "string", "maxLength": 64 },
+        "receivedBy": { "type": "string", "maxLength": 80 },
+        "receivedByUid": { "type": "string", "maxLength": 128 },
+        "mode": { "type": "string", "enum": ["live", "sandbox"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["creditId", "customerName", "amount", "method", "reference", "receivedBy", "receivedByUid", "mode", "createdAt"]
+    },
+    "PaymentSettings": {
+      "title": "PaymentSettings",
+      "description": "Configuración de pasarela de pagos independiente por negocio.",
+      "type": "object",
+      "properties": {
+        "enableCash": { "type": "boolean" },
+        "enableCardTerminal": { "type": "boolean" },
+        "enableStripe": { "type": "boolean" },
+        "stripePublicKey": { "type": "string", "maxLength": 120 },
+        "enableMercadoPago": { "type": "boolean" },
+        "mercadoPagoLink": { "type": "string", "maxLength": 240 },
+        "enableTransfer": { "type": "boolean" },
+        "bankName": { "type": "string", "maxLength": 60 },
+        "bankAccount": { "type": "string", "maxLength": 40 },
+        "beneficiary": { "type": "string", "maxLength": 100 },
+        "taxEnabled": { "type": "boolean" },
+        "taxRate": { "type": "number" },
+        "ticket": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enableCash", "enableCardTerminal", "enableStripe", "enableMercadoPago", "enableTransfer", "taxEnabled", "taxRate", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Documento marcador de super administrador.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 120 },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "grantedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Marcadores de super administradores que gestionan licencias globales."
+    },
+    "/tenants/{tenantId}": {
+      "schema": { "$ref": "#/entities/Tenant" },
+      "description": "Licencia web y metadatos de cada empresa independiente."
+    },
+    "/tenants/{tenantId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/TenantMember" },
+      "description": "Usuarios y roles con acceso exclusivo a este tenant."
+    },
+    "/tenants/{tenantId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Inventario aislado de la empresa."
+    },
+    "/tenants/{tenantId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Clientes y líneas de crédito aisladas de la empresa."
+    },
+    "/tenants/{tenantId}/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/Sale" },
+      "description": "Historial de ventas aislado de la empresa."
+    },
+    "/tenants/{tenantId}/credits/{creditId}": {
+      "schema": { "$ref": "#/entities/CreditAccount" },
+      "description": "Cuentas de crédito activas, vencidas o liquidadas."
+    },
+    "/tenants/{tenantId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentRecord" },
+      "description": "Abonos y cobros de pasarela aplicados a créditos."
+    },
+    "/tenants/{tenantId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PaymentSettings" },
+      "description": "Configuración de pasarela de pagos e impuestos por negocio."
+    }
+  }
+}

@@ -1,0 +1,310 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSuperAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'codemastermx20@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isTenantOwner(tenantId) {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/tenants/$(tenantId)) &&
+        get(/databases/$(database)/documents/tenants/$(tenantId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isTenantActive(tenantId) {
+      return exists(/databases/$(database)/documents/tenants/$(tenantId)) &&
+        get(/databases/$(database)/documents/tenants/$(tenantId)).data.status == 'active';
+    }
+
+    function canAccessTenant(tenantId) {
+      return isSuperAdmin() || (isTenantOwner(tenantId) && isTenantActive(tenantId));
+    }
+
+    function isValidTenant(data) {
+      return data.keys().hasAll([
+          'businessName', 'licenseKey', 'status', 'plan',
+          'ownerEmail', 'ownerUid', 'maxUsers', 'currency',
+          'expiresAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'businessName', 'licenseKey', 'status', 'plan',
+          'ownerEmail', 'ownerUid', 'maxUsers', 'currency',
+          'monthlyFee', 'expiresAt', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.businessName is string && data.businessName.size() >= 2 && data.businessName.size() <= 100
+        && data.licenseKey is string && data.licenseKey.size() == 17 && data.licenseKey.matches('^KJ-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$')
+        && data.status in ['active', 'suspended', 'expired']
+        && data.plan in ['mensual', 'anual', 'vitalicio']
+        && data.ownerEmail is string && data.ownerEmail.size() <= 120
+        && data.ownerUid is string && data.ownerUid.size() <= 128
+        && data.maxUsers is number && data.maxUsers >= 1 && data.maxUsers <= 200
+        && data.currency in ['MXN', 'USD', 'COP', 'ARS', 'EUR']
+        && data.expiresAt is string && data.expiresAt.size() <= 40
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() <= 40
+        && (!('monthlyFee' in data) || (data.monthlyFee is number && data.monthlyFee >= 0))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 400));
+    }
+
+    function isValidMember(data) {
+      return data.keys().hasAll(['email', 'name', 'role', 'active', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'name', 'role', 'active', 'pin', 'createdAt'])
+        && data.email is string && data.email.size() <= 120
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.role in ['owner', 'manager', 'cashier']
+        && data.active is bool
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && (!('uid' in data) || (data.uid is string && data.uid.size() <= 128))
+        && (!('pin' in data) || (data.pin is string && data.pin.size() <= 6));
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll(['name', 'sku', 'category', 'cost', 'price', 'stock', 'minStock', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'sku', 'category', 'cost', 'price', 'stock', 'minStock', 'imageUrl', 'active', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.sku is string && data.sku.size() <= 40
+        && data.category is string && data.category.size() <= 40
+        && data.cost is number && data.cost >= 0
+        && data.price is number && data.price >= 0
+        && data.stock is number && data.stock >= 0
+        && data.minStock is number && data.minStock >= 0
+        && data.active is bool
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() <= 40
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 300));
+    }
+
+    function isValidCustomer(data) {
+      return data.keys().hasAll(['name', 'phone', 'creditLimit', 'usedCredit', 'createdAt'])
+        && data.keys().hasOnly(['name', 'phone', 'email', 'creditLimit', 'usedCredit', 'notes', 'createdAt'])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.phone is string && data.phone.size() <= 30
+        && data.creditLimit is number && data.creditLimit >= 0
+        && data.usedCredit is number && data.usedCredit >= 0
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && (!('email' in data) || (data.email is string && data.email.size() <= 120))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300));
+    }
+
+    function isValidSale(data) {
+      return data.keys().hasAll([
+          'folio', 'customerName', 'cashierName', 'cashierUid',
+          'subtotal', 'discount', 'tax', 'total',
+          'paymentMethod', 'status', 'itemCount', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'folio', 'customerId', 'customerName', 'customerPhone',
+          'cashierName', 'cashierUid', 'subtotal', 'discount', 'tax', 'total',
+          'amountPaid', 'changeDue', 'paymentMethod', 'status',
+          'itemCount', 'itemsSummary', 'items', 'createdAt'
+        ])
+        && data.folio is string && data.folio.size() <= 32
+        && data.customerName is string && data.customerName.size() <= 100
+        && data.cashierName is string && data.cashierName.size() <= 80
+        && data.cashierUid is string && data.cashierUid.size() <= 128
+        && data.subtotal is number && data.subtotal >= 0
+        && data.discount is number && data.discount >= 0
+        && data.tax is number && data.tax >= 0
+        && data.total is number && data.total >= 0
+        && data.paymentMethod in ['efectivo', 'tarjeta', 'pasarela', 'transferencia', 'credito']
+        && data.status in ['completada', 'credito_activo', 'cancelada']
+        && data.itemCount is number && data.itemCount >= 0
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 30))
+        && (!('itemsSummary' in data) || (data.itemsSummary is string && data.itemsSummary.size() <= 500))
+        && (!('items' in data) || (data.items is list && data.items.size() <= 100));
+    }
+
+    function isValidCredit(data) {
+      return data.keys().hasAll([
+          'saleFolio', 'customerId', 'customerName', 'principal', 'downPayment',
+          'interestRate', 'totalAmount', 'paidAmount', 'balance', 'frequency',
+          'installmentCount', 'installmentAmount', 'nextDueDate', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'saleFolio', 'customerId', 'customerName', 'principal', 'downPayment',
+          'interestRate', 'totalAmount', 'paidAmount', 'balance', 'frequency',
+          'installmentCount', 'installmentAmount', 'nextDueDate', 'status',
+          'installments', 'createdAt', 'updatedAt'
+        ])
+        && data.saleFolio is string && data.saleFolio.size() <= 32
+        && data.customerId is string && data.customerId.size() <= 128
+        && data.customerName is string && data.customerName.size() <= 100
+        && data.balance is number && data.balance >= 0
+        && data.frequency in ['semanal', 'quincenal', 'mensual']
+        && data.status in ['activo', 'vencido', 'liquidado']
+        && (!('installments' in data) || (data.installments is list && data.installments.size() <= 60));
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll([
+          'creditId', 'customerName', 'amount', 'method',
+          'reference', 'receivedBy', 'receivedByUid', 'mode', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'creditId', 'customerName', 'amount', 'method',
+          'reference', 'receivedBy', 'receivedByUid', 'mode', 'createdAt'
+        ])
+        && data.amount is number && data.amount > 0
+        && data.method in ['efectivo', 'tarjeta', 'stripe', 'mercadopago', 'transferencia']
+        && data.mode in ['live', 'sandbox']
+        && data.reference is string && data.reference.size() <= 64;
+    }
+
+    function isValidTicketConfig(t) {
+      return t is map
+        && t.keys().hasOnly([
+          'businessName', 'headerLine', 'footerMessage', 'contactPhone',
+          'whatsappCountryCode', 'paperWidth', 'showLogoInitials', 'showCashier',
+          'showCustomer', 'showItemsBreakdown', 'showTaxBreakdown',
+          'showPaymentMethod', 'showThankYou', 'whatsappIntro'
+        ])
+        && (!('businessName' in t) || (t.businessName is string && t.businessName.size() <= 100))
+        && (!('headerLine' in t) || (t.headerLine is string && t.headerLine.size() <= 240))
+        && (!('footerMessage' in t) || (t.footerMessage is string && t.footerMessage.size() <= 240))
+        && (!('contactPhone' in t) || (t.contactPhone is string && t.contactPhone.size() <= 30))
+        && (!('whatsappCountryCode' in t) || (t.whatsappCountryCode is string && t.whatsappCountryCode.size() <= 5))
+        && (!('paperWidth' in t) || t.paperWidth in ['58mm', '80mm'])
+        && (!('whatsappIntro' in t) || (t.whatsappIntro is string && t.whatsappIntro.size() <= 200));
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll([
+          'enableCash', 'enableCardTerminal', 'enableStripe', 'enableMercadoPago',
+          'enableTransfer', 'taxEnabled', 'taxRate', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'enableCash', 'enableCardTerminal', 'enableStripe', 'stripePublicKey',
+          'enableMercadoPago', 'mercadoPagoLink', 'enableTransfer',
+          'bankName', 'bankAccount', 'beneficiary', 'taxEnabled', 'taxRate',
+          'ticket', 'updatedAt'
+        ])
+        && data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 50
+        && (!('stripePublicKey' in data) || (data.stripePublicKey is string && data.stripePublicKey.size() <= 120))
+        && (!('mercadoPagoLink' in data) || (data.mercadoPagoLink is string && data.mercadoPagoLink.size() <= 240))
+        && (!('ticket' in data) || isValidTicketConfig(data.ticket));
+    }
+
+    // Super admin marker collection
+    match /admins/{adminUid} {
+      allow get: if isVerified() && request.auth.uid == adminUid;
+      allow create: if isVerified()
+        && request.auth.uid == adminUid
+        && request.auth.token.email == 'codemastermx20@gmail.com'
+        && incoming().keys().hasAll(['email', 'grantedAt'])
+        && incoming().keys().hasOnly(['email', 'grantedAt'])
+        && incoming().email == request.auth.token.email;
+      allow update, delete, list: if false;
+    }
+
+    // Independent multi-tenant licenses
+    match /tenants/{tenantId} {
+      allow get: if isValidId(tenantId) && (isSuperAdmin() || (isVerified() && existing().ownerUid == request.auth.uid));
+      allow list: if isSuperAdmin() || (isVerified() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isValidId(tenantId)
+        && isVerified()
+        && isValidTenant(incoming())
+        && (isSuperAdmin() || incoming().ownerUid == request.auth.uid);
+      allow update: if isValidId(tenantId)
+        && isVerified()
+        && isValidTenant(incoming())
+        && (
+          isSuperAdmin() ||
+          (existing().ownerUid == request.auth.uid
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['businessName', 'currency', 'notes', 'updatedAt']))
+        );
+      allow delete: if isValidId(tenantId) && isSuperAdmin();
+
+      match /members/{memberUid} {
+        allow get: if isValidId(memberUid) && (isSuperAdmin() || isTenantOwner(tenantId));
+        allow list: if isSuperAdmin() || isTenantOwner(tenantId);
+        allow create: if isValidId(memberUid)
+          && (isSuperAdmin() || isTenantOwner(tenantId))
+          && isValidMember(incoming());
+        allow update: if isValidId(memberUid)
+          && (isSuperAdmin() || isTenantOwner(tenantId))
+          && isValidMember(incoming());
+        allow delete: if isValidId(memberUid) && (isSuperAdmin() || isTenantOwner(tenantId));
+      }
+
+      match /products/{productId} {
+        allow get: if isValidId(productId) && canAccessTenant(tenantId);
+        allow list: if canAccessTenant(tenantId);
+        allow create: if isValidId(productId) && canAccessTenant(tenantId) && isValidProduct(incoming());
+        allow update: if isValidId(productId) && canAccessTenant(tenantId) && isValidProduct(incoming());
+        allow delete: if isValidId(productId) && canAccessTenant(tenantId);
+      }
+
+      match /customers/{customerId} {
+        allow get: if isValidId(customerId) && canAccessTenant(tenantId);
+        allow list: if canAccessTenant(tenantId);
+        allow create: if isValidId(customerId) && canAccessTenant(tenantId) && isValidCustomer(incoming());
+        allow update: if isValidId(customerId) && canAccessTenant(tenantId) && isValidCustomer(incoming());
+        allow delete: if isValidId(customerId) && canAccessTenant(tenantId);
+      }
+
+      match /sales/{saleId} {
+        allow get: if isValidId(saleId) && canAccessTenant(tenantId);
+        allow list: if canAccessTenant(tenantId);
+        allow create: if isValidId(saleId) && canAccessTenant(tenantId) && isValidSale(incoming());
+        allow update: if isValidId(saleId) && isSuperAdmin() && isValidSale(incoming());
+        allow delete: if isValidId(saleId) && isSuperAdmin();
+      }
+
+      match /credits/{creditId} {
+        allow get: if isValidId(creditId) && canAccessTenant(tenantId);
+        allow list: if canAccessTenant(tenantId);
+        allow create: if isValidId(creditId) && canAccessTenant(tenantId) && isValidCredit(incoming());
+        allow update: if isValidId(creditId) && canAccessTenant(tenantId) && isValidCredit(incoming());
+        allow delete: if isValidId(creditId) && isSuperAdmin();
+      }
+
+      match /payments/{paymentId} {
+        allow get: if isValidId(paymentId) && canAccessTenant(tenantId);
+        allow list: if canAccessTenant(tenantId);
+        allow create: if isValidId(paymentId) && canAccessTenant(tenantId) && isValidPayment(incoming());
+        allow update, delete: if isValidId(paymentId) && isSuperAdmin();
+      }
+
+      match /settings/{settingId} {
+        allow get: if isValidId(settingId) && (isSuperAdmin() || isTenantOwner(tenantId));
+        allow list: if false;
+        allow create, update: if isValidId(settingId)
+          && (isSuperAdmin() || isTenantOwner(tenantId))
+          && isValidSettings(incoming());
+        allow delete: if false;
+      }
+    }
+  }
+}
