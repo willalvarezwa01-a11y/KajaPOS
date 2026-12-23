@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyAbonoToCredit,
+  buildCatalogShareUrl,
   buildCreditSchedule,
+  buildFacebookCatalogCsv,
   buildLicensesCsv,
+  buildPublicCatalogSnapshot,
   buildWhatsAppUrl,
   calculateCartTotals,
   calculateCashChange,
@@ -12,6 +15,8 @@ import {
   evaluateLicenseStatus,
   filterTenantsForAdmin,
   formatAbonoTicketWhatsApp,
+  formatCatalogOrderWhatsApp,
+  formatCatalogProductInquiryWhatsApp,
   formatCreditReminderWhatsApp,
   formatLicenseDeliveryWhatsApp,
   formatLicenseExpiryReminderWhatsApp,
@@ -402,4 +407,62 @@ test('formatLicenseDeliveryWhatsApp, reminder, and buildLicensesCsv format outpu
   assert.equal(csv.includes('"Papelería ""La Estrella"", SA"'), true);
   assert.equal(csv.includes('"Pago SPEI, sucursal 2"'), true);
 });
+
+test('buildPublicCatalogSnapshot strips private fields and buildFacebookCatalogCsv matches Meta format', () => {
+  const snapshot = buildPublicCatalogSnapshot(
+    { id: 'tienda-norte', businessName: 'Tienda Norte', currency: 'MXN', status: 'active' },
+    [
+      { ...sampleProduct, cost: 99, stock: 5, imageUrl: '/src/assets/images/cafe.jpg' },
+      { ...sampleProduct, id: 'p-off', name: 'Oculto', active: false, stock: 10 },
+    ],
+    {
+      enableMercadoPago: true,
+      mercadoPagoLink: 'https://link.mercadopago.com.mx/norte',
+      stripePublicKey: 'pk_test_secretish',
+      ticket: {
+        businessName: 'Tienda Norte Express',
+        headerLine: 'Av. Reforma 420',
+        contactPhone: '55 8120 4400',
+        whatsappCountryCode: '52',
+        footerMessage: '',
+        paperWidth: '80mm',
+        showLogoInitials: true,
+        showCashier: true,
+        showCustomer: true,
+        showItemsBreakdown: true,
+        showTaxBreakdown: true,
+        showPaymentMethod: true,
+        showThankYou: true,
+        whatsappIntro: '',
+      },
+    }
+  );
+
+  assert.equal(snapshot.enabled, true);
+  assert.equal(snapshot.products.length, 1);
+  assert.equal('cost' in snapshot.products[0], false);
+  assert.equal('stripePublicKey' in snapshot, false);
+
+  const shareUrl = buildCatalogShareUrl('https://miusuario.github.io', '/kajapos/index.html', 'tienda-norte');
+  assert.equal(shareUrl, 'https://miusuario.github.io/kajapos/catalogo.html?negocio=tienda-norte');
+
+  const orderMsg = formatCatalogOrderWhatsApp(
+    snapshot,
+    [{ product: snapshot.products[0], quantity: 2 }],
+    'Ana Pérez',
+    'Paso a recoger a las 5pm'
+  );
+  assert.equal(orderMsg.includes('2x Café Altura'), true);
+  assert.equal(orderMsg.includes('$300.00'), true);
+  assert.equal(orderMsg.includes('Ana Pérez'), true);
+
+  const inquiry = formatCatalogProductInquiryWhatsApp(snapshot, snapshot.products[0]);
+  assert.equal(inquiry.includes('CAF-01'), true);
+
+  const fbCsv = buildFacebookCatalogCsv(snapshot, shareUrl, 'https://miusuario.github.io/kajapos');
+  assert.equal(fbCsv.startsWith('id,title,description,availability,condition,price,link,image_link,brand'), true);
+  assert.equal(fbCsv.includes('in stock,new,150.00 MXN'), true);
+  assert.equal(fbCsv.includes('https://miusuario.github.io/kajapos/src/assets/images/cafe.jpg'), true);
+});
+
 

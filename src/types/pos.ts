@@ -201,3 +201,27 @@ export interface CartTotals {
   total: number;
   itemCount: number;
 }
+
+export interface PublicCatalogProduct {
+  id: string;
+  name: string;
+  sku: string;
+  category: string;
+  price: number;
+  stock: number;
+  imageUrl?: string;
+}
+
+export interface PublicCatalog {
+  id: string;
+  businessName: string;
+  tagline: string;
+  contactPhone: string;
+  whatsappCountryCode: string;
+  currency: CurrencyCode;
+  mercadoPagoLink?: string;
+  enabled: boolean;
+  products: PublicCatalogProduct[];
+  updatedAt: string;
+}
+

@@ -8,8 +8,8 @@ import {
   Package,
   Receipt,
   Settings2,
-  ShieldCheck,
   ShoppingCart,
+  Store,
   Users,
   Wallet,
   X,
@@ -19,9 +19,7 @@ import type {
   CartItem,
   CreditAccount,
   CreditFrequency,
-  CurrencyCode,
   Customer,
-  LicensePlan,
   PaymentMethodAbono,
   PaymentMethodSale,
   PaymentRecord,
@@ -37,6 +35,7 @@ import { SEED_DATABASES, SEED_TENANTS } from './data/seedData';
 import {
   applyAbonoToCredit,
   buildCreditSchedule,
+  buildPublicCatalogSnapshot,
   calculateCartTotals,
   canPerform,
   evaluateLicenseStatus,
@@ -49,16 +48,15 @@ import {
 } from './utils/posMath';
 import { auth, signInWithGoogle, signOutUser, testConnection } from './lib/firebase';
 import {
-  deleteTenantCloud,
   deleteTenantDoc,
   ensureAdminMarker,
   fetchAllTenantsForAdmin,
   fetchUserTenants,
   loadTenantDatabaseFromCloud,
   savePaymentSettingsCloud,
+  savePublicCatalogCloud,
   saveTenantToCloud,
   subscribeTenantLicense,
-  updateTenantStatusCloud,
   upsertTenantDoc,
 } from './lib/firestoreStore';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -70,8 +68,9 @@ import { CreditsView } from './components/CreditsView';
 import { SalesView } from './components/SalesView';
 import { UsersView } from './components/UsersView';
 import { GatewayView } from './components/GatewayView';
-import { LicensesView } from './components/LicensesView';
+import { LicenseStatusView } from './components/LicenseStatusView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import { ShareCatalogModal } from './components/ShareCatalogModal';
 
 const STORAGE_KEY_TENANTS = 'kajapos_tenants_v2';
 const STORAGE_KEY_DBS = 'kajapos_dbs_v2';
@@ -151,6 +150,7 @@ function KajaPOSApp() {
   });
   const [activeTab, setActiveTab] = useState<ActiveTab>('pos');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [shareCatalogOpen, setShareCatalogOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [cloudLoading, setCloudLoading] = useState(false);
 
@@ -519,6 +519,12 @@ function KajaPOSApp() {
     }));
     if (mode === 'cloud') {
       upsertTenantDoc(activeTenant.id, 'products', next).catch(console.error);
+      const nextProducts = existingId
+        ? activeDb.products.map((p) => (p.id === existingId ? next : p))
+        : [next, ...activeDb.products];
+      savePublicCatalogCloud(
+        buildPublicCatalogSnapshot(activeTenant, nextProducts, activeDb.settings)
+      ).catch(console.error);
     }
     showToast(existingId ? 'Producto actualizado.' : 'Producto agregado al inventario.');
   };
@@ -532,23 +538,31 @@ function KajaPOSApp() {
       stock: Math.max(0, target.stock + delta),
       updatedAt: new Date().toISOString(),
     };
+    const nextProducts = activeDb.products.map((p) => (p.id === productId ? updated : p));
     updateActiveDb((prev) => ({
       ...prev,
-      products: prev.products.map((p) => (p.id === productId ? updated : p)),
+      products: nextProducts,
     }));
     if (mode === 'cloud') {
       upsertTenantDoc(activeTenant.id, 'products', updated).catch(console.error);
+      savePublicCatalogCloud(
+        buildPublicCatalogSnapshot(activeTenant, nextProducts, activeDb.settings)
+      ).catch(console.error);
     }
   };
 
   const handleDeleteProduct = (productId: string) => {
     if (!activeTenant) return;
+    const nextProducts = activeDb.products.filter((p) => p.id !== productId);
     updateActiveDb((prev) => ({
       ...prev,
-      products: prev.products.filter((p) => p.id !== productId),
+      products: nextProducts,
     }));
     if (mode === 'cloud') {
       deleteTenantDoc(activeTenant.id, 'products', productId).catch(console.error);
+      savePublicCatalogCloud(
+        buildPublicCatalogSnapshot(activeTenant, nextProducts, activeDb.settings)
+      ).catch(console.error);
     }
     showToast('Producto eliminado.');
   };
@@ -670,97 +684,11 @@ function KajaPOSApp() {
     updateActiveDb((prev) => ({ ...prev, settings: next }));
     if (mode === 'cloud') {
       savePaymentSettingsCloud(activeTenant.id, next).catch(console.error);
+      savePublicCatalogCloud(
+        buildPublicCatalogSnapshot(activeTenant, activeDb.products, next)
+      ).catch(console.error);
     }
     showToast('Configuración de tickets y pasarela guardada.');
-  };
-
-  const handleCreateTenant = (payload: {
-    businessName: string;
-    ownerEmail: string;
-    plan: LicensePlan;
-    currency: CurrencyCode;
-    maxUsers: number;
-    monthlyFee: number;
-    daysValid: number;
-    notes?: string;
-  }) => {
-    const now = new Date().toISOString();
-    const exp = new Date();
-    exp.setDate(exp.getDate() + payload.daysValid);
-    const id = `neg-${Date.now().toString(36)}`;
-    const newTenant: Tenant = {
-      id,
-      businessName: payload.businessName,
-      licenseKey: generateLicenseKey(),
-      status: 'active',
-      plan: payload.plan,
-      ownerEmail: payload.ownerEmail,
-      ownerUid: user?.uid || 'demo-owner',
-      maxUsers: payload.maxUsers,
-      currency: payload.currency,
-      monthlyFee: payload.monthlyFee,
-      expiresAt: exp.toISOString(),
-      notes: payload.notes,
-      createdAt: now,
-      updatedAt: now,
-    };
-    const dbInit = emptyDatabase(payload.businessName, payload.ownerEmail, user?.uid || 'demo-owner');
-    setTenants((prev) => [newTenant, ...prev]);
-    setDatabases((prev) => ({ ...prev, [id]: dbInit }));
-    if (mode === 'cloud') {
-      saveTenantToCloud(newTenant, dbInit.members[0]).catch(console.error);
-      savePaymentSettingsCloud(id, dbInit.settings).catch(console.error);
-    }
-    showToast(`Licencia ${newTenant.licenseKey} emitida.`);
-  };
-
-  const handleToggleLicense = (tenantId: string) => {
-    const target = tenants.find((t) => t.id === tenantId);
-    if (!target) return;
-    const nextStatus = target.status === 'suspended' ? 'active' : 'suspended';
-    setTenants((prev) =>
-      prev.map((t) =>
-        t.id === tenantId ? { ...t, status: nextStatus, updatedAt: new Date().toISOString() } : t
-      )
-    );
-    if (mode === 'cloud') {
-      updateTenantStatusCloud(tenantId, { status: nextStatus }).catch(console.error);
-    }
-    showToast(
-      nextStatus === 'suspended'
-        ? `Licencia de ${target.businessName} cerrada.`
-        : `Licencia de ${target.businessName} reactivada.`
-    );
-  };
-
-  const handleRenewLicense = (tenantId: string, daysToAdd: number) => {
-    const target = tenants.find((t) => t.id === tenantId);
-    if (!target) return;
-    const base = new Date(target.expiresAt).getTime() > Date.now() ? new Date(target.expiresAt) : new Date();
-    base.setDate(base.getDate() + daysToAdd);
-    const nextExp = base.toISOString();
-    setTenants((prev) =>
-      prev.map((t) =>
-        t.id === tenantId ? { ...t, status: 'active', expiresAt: nextExp, updatedAt: new Date().toISOString() } : t
-      )
-    );
-    if (mode === 'cloud') {
-      updateTenantStatusCloud(tenantId, { status: 'active', expiresAt: nextExp }).catch(console.error);
-    }
-    showToast(`Vigencia extendida +${daysToAdd} días.`);
-  };
-
-  const handleDeleteTenant = (tenantId: string) => {
-    if (tenants.length <= 1) return;
-    const remaining = tenants.filter((t) => t.id !== tenantId);
-    setTenants(remaining);
-    if (activeTenantId === tenantId) {
-      setActiveTenantId(remaining[0].id);
-    }
-    if (mode === 'cloud') {
-      deleteTenantCloud(tenantId).catch(console.error);
-    }
-    showToast('Negocio eliminado.');
   };
 
   const navItems: { id: ActiveTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -770,7 +698,7 @@ function KajaPOSApp() {
     { id: 'sales', label: 'Ventas', icon: Receipt },
     { id: 'users', label: 'Usuarios', icon: Users },
     { id: 'gateway', label: 'Tickets y pagos', icon: Settings2 },
-    ...(isSuperAdmin ? [{ id: 'licenses' as ActiveTab, label: 'Licencias', icon: KeyRound }] : []),
+    { id: 'licenses', label: 'Licencia', icon: KeyRound },
   ];
 
   const pageTitles: Record<ActiveTab, string> = {
@@ -780,7 +708,7 @@ function KajaPOSApp() {
     sales: 'Historial de ventas',
     users: 'Control de usuarios',
     gateway: 'Tickets, WhatsApp y pasarela',
-    licenses: 'Panel de licencias web',
+    licenses: 'Estado de licencia',
   };
 
   const mobileTitles: Record<ActiveTab, string> = {
@@ -790,7 +718,7 @@ function KajaPOSApp() {
     sales: 'Ventas',
     users: 'Usuarios',
     gateway: 'Tickets',
-    licenses: 'Licencias',
+    licenses: 'Licencia',
   };
 
   if (mode === 'landing') {
@@ -870,15 +798,14 @@ function KajaPOSApp() {
             <p className="text-[#667085]">{roleLabel(currentRole)}</p>
           </div>
           <PWAInstallButton compact />
-          {isSuperAdmin && (
-            <a
-              href="/admin.html"
-              className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#0F766E]/30 bg-[#F0FDFA] px-3 py-2 text-xs font-semibold text-[#0F766E] hover:bg-[#CCFBF1]/60"
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              Consola admin
-            </a>
-          )}
+          <button
+            type="button"
+            onClick={() => setShareCatalogOpen(true)}
+            className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB]"
+          >
+            <Store className="h-3.5 w-3.5 text-[#0F766E]" />
+            Compartir catálogo
+          </button>
           <button
             type="button"
             onClick={handleLogout}
@@ -936,9 +863,7 @@ function KajaPOSApp() {
             <LicenseLockScreen
               tenant={activeTenant}
               evaluation={licenseEval}
-              isSuperAdmin={isSuperAdmin}
-              onReactivateNow={() => handleToggleLicense(activeTenant.id)}
-              onOpenLicensesPanel={() => setActiveTab('licenses')}
+              canSwitchTenant={tenants.length > 1}
               onSwitchTenant={() => {
                 const other = tenants.find((t) => evaluateLicenseStatus(t).usable);
                 if (other) setActiveTenantId(other.id);
@@ -968,6 +893,7 @@ function KajaPOSApp() {
                   onSaveProduct={handleSaveProduct}
                   onAdjustStock={handleAdjustStock}
                   onDeleteProduct={handleDeleteProduct}
+                  onOpenShareCatalog={() => setShareCatalogOpen(true)}
                 />
               )}
               {activeTab === 'credits' && activeTenant && (
@@ -1014,18 +940,11 @@ function KajaPOSApp() {
                   onSaveSettings={handleSaveSettings}
                 />
               )}
-              {activeTab === 'licenses' && isSuperAdmin && activeTenant && (
-                <LicensesView
-                  tenants={tenants}
-                  activeTenantId={activeTenant.id}
-                  onSelectTenant={(id) => {
-                    setActiveTenantId(id);
-                    setActiveTab('pos');
-                  }}
-                  onCreateTenant={handleCreateTenant}
-                  onToggleLicense={handleToggleLicense}
-                  onRenewLicense={handleRenewLicense}
-                  onDeleteTenant={handleDeleteTenant}
+              {activeTab === 'licenses' && activeTenant && (
+                <LicenseStatusView
+                  tenant={activeTenant}
+                  evaluation={licenseEval}
+                  memberCount={activeDb.members.length}
                 />
               )}
             </>
@@ -1082,15 +1001,17 @@ function KajaPOSApp() {
                 <p className="text-[#667085]">{roleLabel(currentRole)}</p>
               </div>
               <PWAInstallButton compact />
-              {isSuperAdmin && (
-                <a
-                  href="/admin.html"
-                  className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#0F766E]/30 bg-[#F0FDFA] px-3 py-2 text-xs font-semibold text-[#0F766E]"
-                >
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  Consola admin
-                </a>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setShareCatalogOpen(true);
+                }}
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-xs font-semibold text-[#344054]"
+              >
+                <Store className="h-3.5 w-3.5 text-[#0F766E]" />
+                Compartir catálogo
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -1124,9 +1045,7 @@ function KajaPOSApp() {
             { id: 'inventory', label: 'Stock', icon: Package },
             { id: 'credits', label: 'Créditos', icon: Wallet },
             { id: 'gateway', label: 'Tickets', icon: CreditCard },
-            ...(isSuperAdmin
-              ? [{ id: 'licenses' as ActiveTab, label: 'Licencias', icon: KeyRound }]
-              : [{ id: 'sales' as ActiveTab, label: 'Ventas', icon: Receipt }]),
+            { id: 'licenses', label: 'Licencia', icon: KeyRound },
           ] as const
         ).map(({ id, label, icon: Icon }) => {
           const active = activeTab === id;
@@ -1145,6 +1064,15 @@ function KajaPOSApp() {
           );
         })}
       </nav>
+
+      {shareCatalogOpen && activeTenant && (
+        <ShareCatalogModal
+          tenant={activeTenant}
+          products={activeDb.products}
+          settings={activeDb.settings}
+          onClose={() => setShareCatalogOpen(false)}
+        />
+      )}
 
       {toast && (
         <div

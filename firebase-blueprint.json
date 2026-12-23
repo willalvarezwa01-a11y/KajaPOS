@@ -165,6 +165,23 @@
         "grantedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["email", "grantedAt"]
+    },
+    "PublicCatalog": {
+      "title": "PublicCatalog",
+      "description": "Instantánea pública de solo lectura del catálogo de productos para clientes y redes sociales.",
+      "type": "object",
+      "properties": {
+        "businessName": { "type": "string", "maxLength": 100 },
+        "tagline": { "type": "string", "maxLength": 200 },
+        "contactPhone": { "type": "string", "maxLength": 30 },
+        "whatsappCountryCode": { "type": "string", "maxLength": 5 },
+        "currency": { "type": "string", "enum": ["MXN", "USD", "COP", "ARS", "EUR"] },
+        "mercadoPagoLink": { "type": "string", "maxLength": 240 },
+        "enabled": { "type": "boolean" },
+        "products": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessName", "tagline", "contactPhone", "whatsappCountryCode", "currency", "enabled", "products", "updatedAt"]
     }
   },
   "firestore": {
@@ -203,6 +220,10 @@
     "/tenants/{tenantId}/settings/{settingId}": {
       "schema": { "$ref": "#/entities/PaymentSettings" },
       "description": "Configuración de pasarela de pagos e impuestos por negocio."
+    },
+    "/publicCatalogs/{tenantId}": {
+      "schema": { "$ref": "#/entities/PublicCatalog" },
+      "description": "Catálogo público de solo lectura compartible por WhatsApp y Facebook."
     }
   }
 }

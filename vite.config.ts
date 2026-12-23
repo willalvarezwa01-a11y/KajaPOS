@@ -49,7 +49,7 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          navigateFallbackDenylist: [/^\/admin(\.html)?$/],
+          navigateFallbackDenylist: [/^\/admin(\.html)?$/, /^\/catalogo(\.html)?$/],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -110,6 +110,7 @@ export default defineConfig(() => {
         input: {
           main: path.resolve(__dirname, 'index.html'),
           admin: path.resolve(__dirname, 'admin.html'),
+          catalogo: path.resolve(__dirname, 'catalogo.html'),
         },
       },
     },

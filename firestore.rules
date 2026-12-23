@@ -215,6 +215,26 @@ service cloud.firestore {
         && (!('ticket' in data) || isValidTicketConfig(data.ticket));
     }
 
+    function isValidPublicCatalog(data) {
+      return data.keys().hasAll([
+          'businessName', 'tagline', 'contactPhone', 'whatsappCountryCode',
+          'currency', 'enabled', 'products', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'businessName', 'tagline', 'contactPhone', 'whatsappCountryCode',
+          'currency', 'mercadoPagoLink', 'enabled', 'products', 'updatedAt'
+        ])
+        && data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 100
+        && data.tagline is string && data.tagline.size() <= 200
+        && data.contactPhone is string && data.contactPhone.size() <= 30
+        && data.whatsappCountryCode is string && data.whatsappCountryCode.size() <= 5
+        && data.currency in ['MXN', 'USD', 'COP', 'ARS', 'EUR']
+        && data.enabled is bool
+        && data.products is list && data.products.size() <= 150
+        && data.updatedAt is string && data.updatedAt.size() <= 40
+        && (!('mercadoPagoLink' in data) || (data.mercadoPagoLink is string && data.mercadoPagoLink.size() <= 240));
+    }
+
     // Super admin marker collection
     match /admins/{adminUid} {
       allow get: if isVerified() && request.auth.uid == adminUid;
@@ -305,6 +325,16 @@ service cloud.firestore {
           && isValidSettings(incoming());
         allow delete: if false;
       }
+    }
+
+    // Public read-only sanitized product catalogs (no costs, customers, or keys)
+    match /publicCatalogs/{tenantId} {
+      allow get: if isValidId(tenantId) && (resource.data.enabled == true || isSuperAdmin() || isTenantOwner(tenantId));
+      allow list: if false;
+      allow create, update: if isValidId(tenantId)
+        && (isSuperAdmin() || isTenantOwner(tenantId))
+        && isValidPublicCatalog(incoming());
+      allow delete: if isValidId(tenantId) && (isSuperAdmin() || isTenantOwner(tenantId));
     }
   }
 }

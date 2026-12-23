@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Minus, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { Minus, Pencil, Plus, Search, Share2, Trash2, X } from 'lucide-react';
 import type { CurrencyCode, Product } from '../types/pos';
 import { formatCurrency } from '../utils/posMath';
 
@@ -10,6 +10,7 @@ interface InventoryViewProps {
   onSaveProduct: (product: Omit<Product, 'id' | 'createdAt' | 'updatedAt'>, existingId?: string) => void;
   onAdjustStock: (productId: string, delta: number) => void;
   onDeleteProduct: (productId: string) => void;
+  onOpenShareCatalog?: () => void;
 }
 
 const emptyForm = {
@@ -29,6 +30,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   onSaveProduct,
   onAdjustStock,
   onDeleteProduct,
+  onOpenShareCatalog,
 }) => {
   const [search, setSearch] = useState('');
   const [onlyLowStock, setOnlyLowStock] = useState(false);
@@ -162,16 +164,28 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           </label>
         </div>
 
-        {canEdit && (
-          <button
-            type="button"
-            onClick={openCreate}
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#0F766E] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0D645E] whitespace-nowrap shrink-0"
-          >
-            <Plus className="h-4 w-4" />
-            Nuevo producto
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onOpenShareCatalog && (
+            <button
+              type="button"
+              onClick={onOpenShareCatalog}
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white px-3.5 py-2 text-sm font-semibold text-[#344054] hover:bg-[#F9FAFB] whitespace-nowrap shrink-0"
+            >
+              <Share2 className="h-4 w-4 text-[#0F766E]" />
+              Compartir catálogo
+            </button>
+          )}
+          {canEdit && (
+            <button
+              type="button"
+              onClick={openCreate}
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#0F766E] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0D645E] whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-4 w-4" />
+              Nuevo producto
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="overflow-hidden rounded-xl border border-[#E4E7EC] bg-white">

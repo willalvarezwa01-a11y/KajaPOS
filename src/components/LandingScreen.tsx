@@ -47,6 +47,12 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
             KajaPOS
           </a>
           <div className="flex items-center gap-3 shrink-0">
+            <a
+              href="/catalogo.html"
+              className="hidden sm:inline-flex items-center rounded-lg border border-[#D0D5DD] bg-white px-3.5 py-2 text-sm font-semibold text-[#344054] hover:bg-[#F9FAFB] transition-colors whitespace-nowrap shrink-0"
+            >
+              Ver catálogo
+            </a>
             <PWAInstallButton compact />
             <button
               type="button"

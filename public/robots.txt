@@ -1,0 +1,12 @@
+User-agent: *
+Allow: /
+Allow: /catalogo.html
+Disallow: /admin.html
+
+User-agent: facebookexternalhit
+Allow: /
+Allow: /catalogo.html
+
+User-agent: Facebot
+Allow: /
+Allow: /catalogo.html

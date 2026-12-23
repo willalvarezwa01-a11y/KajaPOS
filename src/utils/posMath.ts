@@ -746,3 +746,130 @@ export function buildLicensesCsv(tenants: Tenant[], now: Date = new Date()): str
   return [header, ...rows].join('\n');
 }
 
+export function buildPublicCatalogSnapshot(
+  tenant: Pick<Tenant, 'id' | 'businessName' | 'currency' | 'status'>,
+  products: import('../types/pos').Product[],
+  settings?: Partial<import('../types/pos').PaymentSettings>
+): import('../types/pos').PublicCatalog {
+  const ticket = resolveTicketConfig(tenant.businessName, settings?.ticket);
+  const publicProducts: import('../types/pos').PublicCatalogProduct[] = products
+    .filter((p) => p.active !== false)
+    .slice(0, 150)
+    .map((p) => ({
+      id: p.id,
+      name: p.name.slice(0, 100),
+      sku: (p.sku || '').slice(0, 40),
+      category: (p.category || 'General').slice(0, 40),
+      price: roundMoney(Math.max(0, Number(p.price) || 0)),
+      stock: Math.max(0, Math.floor(Number(p.stock) || 0)),
+      ...(p.imageUrl ? { imageUrl: p.imageUrl.slice(0, 300) } : {}),
+    }));
+
+  return {
+    id: tenant.id,
+    businessName: ticket.businessName,
+    tagline: (ticket.headerLine || 'Catálogo en línea · Pedidos directos por WhatsApp').slice(0, 200),
+    contactPhone: (ticket.contactPhone || '').slice(0, 30),
+    whatsappCountryCode: ticket.whatsappCountryCode || '52',
+    currency: tenant.currency,
+    ...(settings?.enableMercadoPago && settings?.mercadoPagoLink?.trim()
+      ? { mercadoPagoLink: settings.mercadoPagoLink.trim().slice(0, 240) }
+      : {}),
+    enabled: tenant.status === 'active',
+    products: publicProducts,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function buildCatalogShareUrl(baseOrigin: string, basePath: string, tenantId: string): string {
+  const cleanOrigin = baseOrigin.replace(/\/+$/, '');
+  const cleanPath = basePath.replace(/\/(index\.html|admin\.html|catalogo\.html)?$/, '').replace(/\/+$/, '');
+  const prefix = cleanPath ? `${cleanOrigin}${cleanPath}` : cleanOrigin;
+  return `${prefix}/catalogo.html?negocio=${encodeURIComponent(tenantId)}`;
+}
+
+export function formatCatalogOrderWhatsApp(
+  catalog: Pick<import('../types/pos').PublicCatalog, 'businessName' | 'currency' | 'mercadoPagoLink'>,
+  items: { product: import('../types/pos').PublicCatalogProduct; quantity: number }[],
+  customerName: string,
+  deliveryNote: string
+): string {
+  const lines: string[] = [
+    `Hola *${catalog.businessName}*, me gustaría hacer el siguiente pedido desde tu catálogo en línea:`,
+    '',
+  ];
+  let total = 0;
+  for (const item of items) {
+    const lineTotal = roundMoney(item.product.price * item.quantity);
+    total = roundMoney(total + lineTotal);
+    lines.push(`• ${item.quantity}x ${item.product.name} (${formatCurrency(lineTotal, catalog.currency)})`);
+  }
+  lines.push('');
+  lines.push(`*Total estimado: ${formatCurrency(total, catalog.currency)}*`);
+  if (customerName.trim()) lines.push(`Nombre: ${customerName.trim()}`);
+  if (deliveryNote.trim()) lines.push(`Entrega / nota: ${deliveryNote.trim()}`);
+  if (catalog.mercadoPagoLink) {
+    lines.push('');
+    lines.push(`(Vi que aceptan pago en línea en tu tienda)`);
+  }
+  return lines.join('\n');
+}
+
+export function formatCatalogProductInquiryWhatsApp(
+  catalog: Pick<import('../types/pos').PublicCatalog, 'businessName' | 'currency'>,
+  product: import('../types/pos').PublicCatalogProduct
+): string {
+  return [
+    `Hola *${catalog.businessName}*, vi este producto en tu catálogo:`,
+    `*${product.name}* (${product.sku}) — ${formatCurrency(product.price, catalog.currency)}`,
+    '¿Me confirmas disponibilidad?',
+  ].join('\n');
+}
+
+export function buildFacebookCatalogCsv(
+  catalog: import('../types/pos').PublicCatalog,
+  catalogUrl: string,
+  originUrl: string
+): string {
+  // Meta Commerce Manager required columns
+  const header = [
+    'id',
+    'title',
+    'description',
+    'availability',
+    'condition',
+    'price',
+    'link',
+    'image_link',
+    'brand',
+  ].join(',');
+
+  const cleanOrigin = originUrl.replace(/\/+$/, '');
+  const rows = catalog.products.map((p) => {
+    const availability = p.stock > 0 ? 'in stock' : 'out of stock';
+    const price = `${p.price.toFixed(2)} ${catalog.currency}`;
+    const desc = `${p.name} · Categoría: ${p.category} · SKU: ${p.sku}. Disponible en ${catalog.businessName}.`;
+    const imageLink = p.imageUrl
+      ? p.imageUrl.startsWith('http')
+        ? p.imageUrl
+        : `${cleanOrigin}${p.imageUrl.startsWith('/') ? '' : '/'}${p.imageUrl}`
+      : `${cleanOrigin}/og-catalogo.jpg`;
+    const productLink = `${catalogUrl}#producto-${encodeURIComponent(p.id)}`;
+
+    return [
+      escapeCsvCell(p.sku || p.id),
+      escapeCsvCell(p.name),
+      escapeCsvCell(desc),
+      escapeCsvCell(availability),
+      escapeCsvCell('new'),
+      escapeCsvCell(price),
+      escapeCsvCell(productLink),
+      escapeCsvCell(imageLink),
+      escapeCsvCell(catalog.businessName),
+    ].join(',');
+  });
+
+  return [header, ...rows].join('\n');
+}
+
+

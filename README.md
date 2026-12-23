@@ -4,7 +4,7 @@ Aplicación web progresiva (PWA) instalable en **Android, iPhone y PC**, diseña
 
 ## Funciones principales
 
-- **Control de licencias web (cierre remoto):** Activa, suspende (`Cerrar`), renueva (+30 días) o emite nuevas licencias con clave `KJ-XXXX-XXXX-XXXX`. Al cerrar una licencia en modo nube, la caja del cliente se bloquea al instante.
+- **Estado de licencia en caja / gestión exclusiva en Admin:** Desde la caja el cliente solo consulta el tiempo restante, plan, cupos y clave de su licencia. Crear, renovar, cerrar o reactivar licencias (`KJ-XXXX-XXXX-XXXX`) vive exclusivamente en la página independiente `/admin.html`.
 - **Bases de datos independientes por negocio:** Cada sucursal o cliente opera bajo su propia ruta aislada `/tenants/{tenantId}/...` en Firestore (productos, clientes, ventas, créditos, abonos, usuarios y configuración de tickets/pagos).
 - **Tickets personalizados y envío por WhatsApp:** Configura nombre comercial, encabezado (dirección/RFC), teléfono de WhatsApp, saludo inicial, pie de garantía, ancho térmico (`58mm` / `80mm`), código de país y campos visibles. Incluye vista previa térmica en vivo, impresión directa (`@media print`), copia al portapapeles y enlace directo `https://wa.me/...` en ventas, historial y abonos.
 - **Créditos y abonos con pasarela:** Planes semanales, quincenales o mensuales con enganche e interés opcional. Registra abonos en efectivo, terminal, Stripe (validación Luhn sandbox), Mercado Pago (liga de cobro) y SPEI. Envía comprobantes de abono y recordatorios de pago por WhatsApp.
@@ -25,11 +25,27 @@ KajaPOS incluye una **segunda página web independiente** pensada exclusivamente
 
 > En modo nube, `admin.html` valida estrictamente que la cuenta sea `codemastermx20@gmail.com` y comparte la misma base de datos de Firestore que la caja (`index.html`). Al cerrar una licencia desde `admin.html`, el POS del cliente se bloquea al instante.
 
+## Catálogo público para clientes (`catalogo.html`) y Facebook
+
+Cada negocio tiene un **catálogo público en línea** sin inicio de sesión para enviar por WhatsApp o publicar en Facebook:
+
+- **URL por negocio:** `https://TU_USUARIO.github.io/TU_REPOSITORIO/catalogo.html?negocio=ID_DEL_NEGOCIO`
+- **Funciones:** Fotos, búsqueda, filtros por categoría, disponibilidad en tiempo real, detalle de producto, bolsa de compras y **envío de pedido completo por WhatsApp**.
+- **Privacidad:** En la nube se guarda una instantánea pública de solo lectura (`/publicCatalogs/{tenantId}`) **sin costos, sin clientes y sin llaves privadas**.
+- **Reconocimiento en Facebook y WhatsApp:**
+  - `index.html` y `catalogo.html` incluyen **Open Graph (`og:title`, `og:description`, `og:image`, `og:locale`)**, **Twitter Cards** y datos estructurados **Schema.org (JSON-LD)**.
+  - Imágenes sociales dedicadas en `public/og-kajapos.jpg` y `public/og-catalogo.jpg` (`robots.txt` permite explícitamente `facebookexternalhit` y `Facebot` y bloquea `admin.html`).
+  - Desde **Inventario → Compartir catálogo** puedes copiar el enlace, compartir directo en Facebook o WhatsApp y **descargar un CSV compatible con Meta Commerce Manager** para subir tu catálogo a Facebook e Instagram.
+  - Después de publicar en GitHub Pages, valida la tarjeta en [Facebook Sharing Debugger](https://developers.facebook.com/tools/debug/).
+
 ## Publicar en GitHub y GitHub Pages
 
 1. Usa el botón de GitHub en AI Studio para sincronizar este proyecto con tu repositorio.
 2. Verifica que `firebase-applet-config.json` y `firestore.rules` estén configurados en tu proyecto de Firebase (y agrega el dominio `TU_USUARIO.github.io` en **Firebase Authentication → Dominios autorizados**).
-3. En tu repositorio de GitHub ve a **Settings → Pages** y selecciona **Source: GitHub Actions**. El flujo `.github/workflows/deploy-pages.yml` publicará automáticamente tanto el POS (`/`) como la consola admin (`/admin.html`).
+3. En tu repositorio de GitHub ve a **Settings → Pages** y selecciona **Source: GitHub Actions**. El flujo `.github/workflows/deploy-pages.yml` publicará automáticamente:
+   - `/` — Punto de venta (POS)
+   - `/catalogo.html` — Catálogo público para clientes y Facebook
+   - `/admin.html` — Consola privada de licencias para `codemastermx20@gmail.com`
 4. Si prefieres compilar manualmente:
 
 ```bash

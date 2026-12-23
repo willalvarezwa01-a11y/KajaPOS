@@ -20,6 +20,7 @@ import type {
   PaymentRecord,
   PaymentSettings,
   Product,
+  PublicCatalog,
   Sale,
   Tenant,
   TenantMember,
@@ -228,3 +229,29 @@ export async function savePaymentSettingsCloud(tenantId: string, settings: Payme
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
+
+export async function savePublicCatalogCloud(catalog: PublicCatalog) {
+  const path = `publicCatalogs/${catalog.id}`;
+  try {
+    const { id, ...raw } = catalog;
+    const data: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (v !== undefined) data[k] = v;
+    }
+    await setDoc(doc(db, 'publicCatalogs', id), data);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchPublicCatalogCloud(tenantId: string): Promise<PublicCatalog | null> {
+  const path = `publicCatalogs/${tenantId}`;
+  try {
+    const snap = await getDoc(doc(db, 'publicCatalogs', tenantId));
+    if (!snap.exists()) return null;
+    return { id: snap.id, ...(snap.data() as Omit<PublicCatalog, 'id'>) };
+  } catch {
+    return null;
+  }
+}
+
