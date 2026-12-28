@@ -65,126 +65,149 @@ jobs:
           mkdir -p apks-out
           node - <<'NODE'
           const fs = require('fs');
+          const http = require('http');
           const path = require('path');
           const { execSync } = require('child_process');
 
-          const rawBase = (process.env.BASE_URL || 'https://willalvarezwa01-a11y.github.io/KajaPOS').trim().replace(/\/+$/, '');
-          const parsed = new URL(rawBase);
-          const basePath = parsed.pathname.replace(/\/+$/, '');
-          const joinPath = (rel) => `${basePath}/${rel}`.replace(/\/+/g, '/');
+          const publicDir = path.resolve('public');
+          const server = http.createServer((req, res) => {
+            const cleanUrl = (req.url || '/').split('?')[0].replace(/^\/+/, '');
+            const filePath = path.join(publicDir, cleanUrl);
+            if (!filePath.startsWith(publicDir) || !fs.existsSync(filePath)) {
+              res.writeHead(404);
+              res.end('Not found');
+              return;
+            }
+            if (filePath.endsWith('.png')) res.setHeader('Content-Type', 'image/png');
+            else if (filePath.endsWith('.svg')) res.setHeader('Content-Type', 'image/svg+xml');
+            else if (filePath.endsWith('.webmanifest')) res.setHeader('Content-Type', 'application/manifest+json');
+            fs.createReadStream(filePath).pipe(res);
+          });
 
-          const apps = [
-            {
-              folder: 'apk-vendedor',
-              outputName: 'KajaPOS-Vendedor.apk',
-              packageId: 'com.kajapos.vendedor',
-              name: 'KajaPOS Negocio',
-              launcherName: 'KajaPOS',
-              themeColor: '#0F766E',
-              backgroundColor: '#F6F7F9',
-              startUrl: joinPath('?app=vendedor'),
-              manifest: joinPath('manifest.webmanifest'),
-              icon: joinPath('pwa-512x512.png'),
-              maskableIcon: joinPath('pwa-maskable-512x512.png'),
-              orientation: 'any',
-            },
-            {
-              folder: 'apk-tienda',
-              outputName: 'KajaPOS-Tienda.apk',
-              packageId: 'com.kajapos.tienda',
-              name: 'KajaPOS Tienda',
-              launcherName: 'Tienda Kaja',
-              themeColor: '#EA580C',
-              backgroundColor: '#F6F7F9',
-              startUrl: joinPath('catalogo.html'),
-              manifest: joinPath('manifest-tienda.webmanifest'),
-              icon: joinPath('tienda-512x512.png'),
-              maskableIcon: joinPath('tienda-maskable-512x512.png'),
-              orientation: 'portrait',
-            },
-            {
-              folder: 'apk-admin',
-              outputName: 'KajaPOS-Admin.apk',
-              packageId: 'com.kajapos.admin',
-              name: 'KajaPOS Admin',
-              launcherName: 'Kaja Admin',
-              themeColor: '#0F172A',
-              backgroundColor: '#0F172A',
-              startUrl: joinPath('admin.html'),
-              manifest: joinPath('manifest-admin.webmanifest'),
-              icon: joinPath('admin-512x512.png'),
-              maskableIcon: joinPath('admin-maskable-512x512.png'),
-              orientation: 'any',
-            },
-          ];
+          (async () => {
+            await new Promise((resolve) => server.listen(4199, '127.0.0.1', resolve));
+            try {
+              const rawBase = (process.env.BASE_URL || 'https://willalvarezwa01-a11y.github.io/KajaPOS').trim().replace(/\/+$/, '');
+              const parsed = new URL(rawBase);
+              const basePath = parsed.pathname.replace(/\/+$/, '');
+              const joinPath = (rel) => `${basePath}/${rel}`.replace(/\/+/g, '/');
 
-          for (const app of apps) {
-            const dir = path.resolve(app.folder);
-            fs.mkdirSync(dir, { recursive: true });
-            const twaManifest = {
-              packageId: app.packageId,
-              host: parsed.host,
-              name: app.name,
-              launcherName: app.launcherName,
-              display: 'standalone',
-              themeColor: app.themeColor,
-              themeColorDark: '#000000',
-              navigationColor: '#000000',
-              navigationColorDark: '#000000',
-              navigationDividerColor: '#000000',
-              navigationDividerColorDark: '#000000',
-              backgroundColor: app.backgroundColor,
-              enableNotifications: true,
-              startUrl: app.startUrl,
-              iconUrl: `${parsed.origin}${app.icon}`,
-              maskableIconUrl: `${parsed.origin}${app.maskableIcon}`,
-              splashScreenFadeOutDuration: 300,
-              signingKey: {
-                path: process.env.KEYSTORE_PATH,
-                alias: 'kajapos',
-              },
-              appVersionCode: 1,
-              appVersionName: '1.0.0',
-              shortcuts: [],
-              generatorApp: 'bubblewrap-cli',
-              webManifestUrl: `${parsed.origin}${app.manifest}`,
-              fallbackType: 'customtabs',
-              features: {},
-              alphaDependencies: { enabled: false },
-              enableSiteSettingsShortcut: true,
-              isChromeOSOnly: false,
-              isMetaQuest: false,
-              fullScopeUrl: `${parsed.origin}${basePath || '/'}`,
-              minSdkVersion: 21,
-              orientation: app.orientation,
-              fingerprints: [],
-              additionalTrustedOrigins: [],
-              retainedBundles: [],
-              appVersion: '1.0.0',
-            };
+              const apps = [
+                {
+                  folder: 'apk-vendedor',
+                  outputName: 'KajaPOS-Vendedor.apk',
+                  packageId: 'com.kajapos.vendedor',
+                  name: 'KajaPOS Negocio',
+                  launcherName: 'KajaPOS',
+                  themeColor: '#0F766E',
+                  backgroundColor: '#F6F7F9',
+                  startUrl: joinPath('?app=vendedor'),
+                  manifest: joinPath('manifest.webmanifest'),
+                  localIcon: 'http://127.0.0.1:4199/pwa-512x512.png',
+                  localMaskableIcon: 'http://127.0.0.1:4199/pwa-maskable-512x512.png',
+                  orientation: 'any',
+                },
+                {
+                  folder: 'apk-tienda',
+                  outputName: 'KajaPOS-Tienda.apk',
+                  packageId: 'com.kajapos.tienda',
+                  name: 'KajaPOS Tienda',
+                  launcherName: 'Tienda Kaja',
+                  themeColor: '#EA580C',
+                  backgroundColor: '#F6F7F9',
+                  startUrl: joinPath('catalogo.html'),
+                  manifest: joinPath('manifest-tienda.webmanifest'),
+                  localIcon: 'http://127.0.0.1:4199/tienda-512x512.png',
+                  localMaskableIcon: 'http://127.0.0.1:4199/tienda-maskable-512x512.png',
+                  orientation: 'portrait',
+                },
+                {
+                  folder: 'apk-admin',
+                  outputName: 'KajaPOS-Admin.apk',
+                  packageId: 'com.kajapos.admin',
+                  name: 'KajaPOS Admin',
+                  launcherName: 'Kaja Admin',
+                  themeColor: '#0F172A',
+                  backgroundColor: '#0F172A',
+                  startUrl: joinPath('admin.html'),
+                  manifest: joinPath('manifest-admin.webmanifest'),
+                  localIcon: 'http://127.0.0.1:4199/admin-512x512.png',
+                  localMaskableIcon: 'http://127.0.0.1:4199/admin-maskable-512x512.png',
+                  orientation: 'any',
+                },
+              ];
 
-            fs.writeFileSync(
-              path.join(dir, 'twa-manifest.json'),
-              JSON.stringify(twaManifest, null, 2)
-            );
+              for (const app of apps) {
+                const dir = path.resolve(app.folder);
+                fs.mkdirSync(dir, { recursive: true });
+                const twaManifest = {
+                  packageId: app.packageId,
+                  host: parsed.host,
+                  name: app.name,
+                  launcherName: app.launcherName,
+                  display: 'standalone',
+                  themeColor: app.themeColor,
+                  themeColorDark: '#000000',
+                  navigationColor: '#000000',
+                  navigationColorDark: '#000000',
+                  navigationDividerColor: '#000000',
+                  navigationDividerColorDark: '#000000',
+                  backgroundColor: app.backgroundColor,
+                  enableNotifications: true,
+                  startUrl: app.startUrl,
+                  iconUrl: app.localIcon,
+                  maskableIconUrl: app.localMaskableIcon,
+                  splashScreenFadeOutDuration: 300,
+                  signingKey: {
+                    path: process.env.KEYSTORE_PATH,
+                    alias: 'kajapos',
+                  },
+                  appVersionCode: 1,
+                  appVersionName: '1.0.0',
+                  shortcuts: [],
+                  generatorApp: 'bubblewrap-cli',
+                  webManifestUrl: `${parsed.origin}${app.manifest}`,
+                  fallbackType: 'customtabs',
+                  features: {},
+                  alphaDependencies: { enabled: false },
+                  enableSiteSettingsShortcut: true,
+                  isChromeOSOnly: false,
+                  isMetaQuest: false,
+                  fullScopeUrl: `${parsed.origin}${basePath || '/'}`,
+                  minSdkVersion: 24,
+                  orientation: app.orientation,
+                  fingerprints: [],
+                  additionalTrustedOrigins: [],
+                  retainedBundles: [],
+                  appVersion: '1.0.0',
+                };
 
-            execSync('bubblewrap update --skipVersionUpgrade', {
-              cwd: dir,
-              stdio: 'inherit',
-            });
-            execSync(
-              `bubblewrap build --skipPwaValidation --keystorePath "${process.env.KEYSTORE_PATH}" --keystorePassword kajapos2026 --keyPassword kajapos2026 --keyAlias kajapos`,
-              {
-                cwd: dir,
-                stdio: 'inherit',
+                fs.writeFileSync(
+                  path.join(dir, 'twa-manifest.json'),
+                  JSON.stringify(twaManifest, null, 2)
+                );
+
+                execSync('bubblewrap update --skipVersionUpgrade', {
+                  cwd: dir,
+                  stdio: 'inherit',
+                });
+                execSync(
+                  `bubblewrap build --skipPwaValidation --keystorePath "${process.env.KEYSTORE_PATH}" --keystorePassword kajapos2026 --keyPassword kajapos2026 --keyAlias kajapos`,
+                  {
+                    cwd: dir,
+                    stdio: 'inherit',
+                  }
+                );
+
+                const signedApk = path.join(dir, 'app-release-signed.apk');
+                const fallbackApk = path.join(dir, 'app/build/outputs/apk/release/app-release-unsigned.apk');
+                const sourceApk = fs.existsSync(signedApk) ? signedApk : fallbackApk;
+                fs.copyFileSync(sourceApk, path.resolve('apks-out', app.outputName));
               }
-            );
-
-            const signedApk = path.join(dir, 'app-release-signed.apk');
-            const fallbackApk = path.join(dir, 'app/build/outputs/apk/release/app-release-unsigned.apk');
-            const sourceApk = fs.existsSync(signedApk) ? signedApk : fallbackApk;
-            fs.copyFileSync(sourceApk, path.resolve('apks-out', app.outputName));
-          }
+            } finally {
+              server.close();
+            }
+          })();
           NODE
 
       - name: Upload 3 Android APK files
