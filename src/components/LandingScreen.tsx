@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowLeft, ArrowRight, KeyRound, ShieldCheck, Smartphone, Store, UserCheck } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
+import { withAppBase } from '../utils/posMath';
 
 interface LandingScreenProps {
   onGoogleLogin: () => Promise<void>;
@@ -94,7 +95,7 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
           </a>
           <div className="flex items-center gap-3 shrink-0">
             <a
-              href="/catalogo.html"
+              href={withAppBase('catalogo.html')}
               className="hidden sm:inline-flex items-center rounded-lg border border-[#D0D5DD] bg-white px-3.5 py-2 text-sm font-semibold text-[#344054] hover:bg-[#F9FAFB] transition-colors whitespace-nowrap shrink-0"
             >
               Ver catálogo
@@ -344,13 +345,13 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
           <span>KajaPOS</span>
           <div className="flex items-center gap-5">
             <a
-              href="/apps.html"
+              href={withAppBase('apps.html')}
               className="font-semibold text-[#111827] hover:text-[#0F766E] transition-colors whitespace-nowrap"
             >
               Apps para celular (Vendedor y Tienda)
             </a>
             <a
-              href="/demo.html"
+              href={withAppBase('demo.html')}
               className="font-semibold text-[#0F766E] hover:underline transition-colors whitespace-nowrap"
             >
               Video de presentación

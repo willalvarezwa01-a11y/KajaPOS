@@ -64,11 +64,20 @@ export function sendBrowserNotification(
   if (typeof window === 'undefined' || !('Notification' in window)) return;
   if (Notification.permission !== 'granted') return;
 
+  const baseUrl =
+    (typeof import.meta !== 'undefined'
+      ? (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL
+      : undefined) || '/';
+  const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
   const opts: RealNotificationOptions =
     typeof tagOrOptions === 'string' ? { tag: tagOrOptions } : tagOrOptions || {};
-  const icon = opts.icon || '/pwa-192x192.png';
-  const badge = opts.badge || icon;
-  const targetUrl = opts.url || '/';
+  const resolveAsset = (path: string) =>
+    path.startsWith('/') && normalizedBase !== '/' && !path.startsWith(normalizedBase)
+      ? `${normalizedBase}${path.slice(1)}`
+      : path;
+  const icon = resolveAsset(opts.icon || '/pwa-192x192.png');
+  const badge = resolveAsset(opts.badge || icon);
+  const targetUrl = resolveAsset(opts.url || '/');
 
   const showFallback = () => {
     try {

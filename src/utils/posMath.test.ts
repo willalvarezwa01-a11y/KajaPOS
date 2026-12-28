@@ -48,6 +48,7 @@ import {
   resolveTicketConfig,
   sanitizeHexColor,
   validateCardInput,
+  withAppBase,
 } from './posMath';
 import type { CartItem, CreditAccount, PaymentRecord, Product, Sale, Tenant } from '../types/pos';
 
@@ -846,6 +847,17 @@ test('3-app architecture definitions and notification deep-links stay distinct a
     '/catalogo.html?compras=1&negocio=tienda-norte'
   );
   assert.equal(resolveNotificationDeepLink('admin'), '/admin.html');
+
+  // Subpath hosting (e.g. GitHub Pages /KajaPOS/)
+  assert.equal(withAppBase('apps.html?modo=admin', '/KajaPOS'), '/KajaPOS/apps.html?modo=admin');
+  const ghApps = getKajaAppDefinitions('https://willalvarezwa01-a11y.github.io', undefined, '/KajaPOS/');
+  assert.equal(ghApps[0].url, 'https://willalvarezwa01-a11y.github.io/KajaPOS/?app=vendedor');
+  assert.equal(ghApps[1].url, 'https://willalvarezwa01-a11y.github.io/KajaPOS/catalogo.html');
+  assert.equal(ghApps[2].url, 'https://willalvarezwa01-a11y.github.io/KajaPOS/admin.html');
+  assert.equal(
+    resolveNotificationDeepLink('tienda', { tenantId: 'tienda-norte', basePath: '/KajaPOS/' }),
+    '/KajaPOS/catalogo.html?compras=1&negocio=tienda-norte'
+  );
 });
 
 

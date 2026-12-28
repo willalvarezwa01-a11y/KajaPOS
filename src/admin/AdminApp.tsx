@@ -38,6 +38,7 @@ import {
   normalizeUsername,
   SUPER_ADMIN_EMAIL,
   SUPER_ADMIN_EMAILS,
+  withAppBase,
 } from '../utils/posMath';
 import { auth, signInWithGoogle, signOutUser, testConnection } from '../lib/firebase';
 import {
@@ -513,10 +514,17 @@ export function AdminApp() {
                 showHelperFallback
               />
               <a
-                href="/"
+                href={withAppBase('apps.html?modo=admin')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-[#F9FAFB] px-3 py-1.5 text-xs font-semibold text-[#111827] hover:bg-[#F2F4F7]"
+              >
+                <Smartphone className="h-3.5 w-3.5 text-[#0F766E]" />
+                <span>3 Apps / APK</span>
+              </a>
+              <a
+                href={withAppBase('')}
                 className="inline-flex items-center gap-1 text-xs font-semibold text-[#475467] hover:text-[#0F766E]"
               >
-                Ir al punto de venta (POS)
+                Ver POS
                 <ArrowUpRight className="h-3.5 w-3.5" />
               </a>
             </div>
@@ -551,7 +559,7 @@ export function AdminApp() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
             <PWAInstallButton
               compact
               label="Instalar App Admin"
@@ -560,14 +568,14 @@ export function AdminApp() {
               showHelperFallback
             />
             <a
-              href="/apps.html?modo=admin"
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800 whitespace-nowrap"
+              href={withAppBase('apps.html?modo=admin')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-teal-500/40 bg-teal-950/60 px-3 py-2 text-xs font-semibold text-teal-200 hover:bg-teal-900/70 whitespace-nowrap"
             >
-              <Smartphone className="h-3.5 w-3.5 text-teal-400" />
-              3 Apps / APK
+              <Smartphone className="h-3.5 w-3.5 text-teal-300" />
+              <span>3 Apps / APK</span>
             </a>
             <a
-              href="/"
+              href={withAppBase('')}
               className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800 whitespace-nowrap"
             >
               Ver POS

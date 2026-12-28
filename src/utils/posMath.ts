@@ -1702,11 +1702,39 @@ export interface KajaAppDefinition {
   notificationsSummary: string;
 }
 
-export function getKajaAppDefinitions(origin: string, tenantId?: string): KajaAppDefinition[] {
+export function resolveAppBasePath(explicitBase?: string): string {
+  const raw =
+    explicitBase ??
+    (typeof import.meta !== 'undefined'
+      ? (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL
+      : undefined) ??
+    '/';
+  let clean = raw.trim() || '/';
+  if (!clean.startsWith('/')) clean = `/${clean}`;
+  if (!clean.endsWith('/')) clean = `${clean}/`;
+  return clean;
+}
+
+export function withAppBase(subPath: string, explicitBase?: string): string {
+  const base = resolveAppBasePath(explicitBase);
+  const trimmed = (subPath || '').replace(/^\/+/, '');
+  return trimmed ? `${base}${trimmed}` : base;
+}
+
+export function getKajaAppDefinitions(
+  origin: string,
+  tenantId?: string,
+  explicitBase?: string
+): KajaAppDefinition[] {
   const cleanOrigin = (origin || '').replace(/\/$/, '');
-  const tiendaPath = tenantId
-    ? `/catalogo.html?negocio=${encodeURIComponent(tenantId)}`
-    : '/catalogo.html';
+  const base = resolveAppBasePath(explicitBase);
+  const join = (p: string) => withAppBase(p, base);
+  const tiendaSub = tenantId
+    ? `catalogo.html?negocio=${encodeURIComponent(tenantId)}`
+    : 'catalogo.html';
+  const vendedorPath = join('?app=vendedor');
+  const tiendaPath = join(tiendaSub);
+  const adminPath = join('admin.html');
   return [
     {
       id: 'vendedor',
@@ -1716,10 +1744,10 @@ export function getKajaAppDefinitions(origin: string, tenantId?: string): KajaAp
       audience: 'Para dueños y cajeros',
       description:
         'Publica productos, activa ofertas, cobra en caja, maneja créditos y actualiza el estado de los envíos.',
-      path: '/?app=vendedor',
-      url: `${cleanOrigin}/?app=vendedor`,
-      manifestPath: '/manifest.webmanifest',
-      iconPath: '/pwa-192x192.png',
+      path: vendedorPath,
+      url: `${cleanOrigin}${vendedorPath}`,
+      manifestPath: join('manifest.webmanifest'),
+      iconPath: join('pwa-192x192.png'),
       accentColor: '#0F766E',
       notificationsSummary: 'Recibe alertas en tiempo real cuando un cliente realiza un pedido web.',
     },
@@ -1733,8 +1761,8 @@ export function getKajaAppDefinitions(origin: string, tenantId?: string): KajaAp
         'Explora tiendas y categorías, aprovecha ofertas, adjunta comprobante de transferencia y rastrea entregas.',
       path: tiendaPath,
       url: `${cleanOrigin}${tiendaPath}`,
-      manifestPath: '/manifest-tienda.webmanifest',
-      iconPath: '/tienda-192x192.png',
+      manifestPath: join('manifest-tienda.webmanifest'),
+      iconPath: join('tienda-192x192.png'),
       accentColor: '#EA580C',
       notificationsSummary: 'Avisa al cliente cuando su pedido pasa a En tránsito, Listo o Entregado.',
     },
@@ -1746,10 +1774,10 @@ export function getKajaAppDefinitions(origin: string, tenantId?: string): KajaAp
       audience: 'Solo para ti (Licencias)',
       description:
         'Genera claves, renueva vencimientos, suspende o reactiva sucursales y monitorea ingresos por licencia.',
-      path: '/admin.html',
-      url: `${cleanOrigin}/admin.html`,
-      manifestPath: '/manifest-admin.webmanifest',
-      iconPath: '/admin-192x192.png',
+      path: adminPath,
+      url: `${cleanOrigin}${adminPath}`,
+      manifestPath: join('manifest-admin.webmanifest'),
+      iconPath: join('admin-192x192.png'),
       accentColor: '#0F172A',
       notificationsSummary: 'Acceso privado directo protegido con tu cuenta administradora.',
     },
@@ -1758,16 +1786,17 @@ export function getKajaAppDefinitions(origin: string, tenantId?: string): KajaAp
 
 export function resolveNotificationDeepLink(
   role: KajaAppRole,
-  opts?: { tenantId?: string }
+  opts?: { tenantId?: string; basePath?: string }
 ): string {
+  const join = (p: string) => withAppBase(p, opts?.basePath);
   if (role === 'vendedor') {
-    return '/?app=vendedor&pedidos=1';
+    return join('?app=vendedor&pedidos=1');
   }
   if (role === 'tienda') {
-    const base = '/catalogo.html?compras=1';
+    const base = join('catalogo.html?compras=1');
     return opts?.tenantId ? `${base}&negocio=${encodeURIComponent(opts.tenantId)}` : base;
   }
-  return '/admin.html';
+  return join('admin.html');
 }
 
 

@@ -6,13 +6,30 @@ import {
   Check,
   Copy,
   Download,
+  ExternalLink,
+  Globe,
   Package,
   ShieldCheck,
   ShoppingBag,
   Smartphone,
   Store,
 } from 'lucide-react';
-import { getKajaAppDefinitions } from '../utils/posMath';
+import { getKajaAppDefinitions, resolveAppBasePath, withAppBase } from '../utils/posMath';
+
+const GITHUB_PAGES_BASE_URL = 'https://willalvarezwa01-a11y.github.io/KajaPOS';
+const LIVE_APP_BASE_URL = 'https://ais-pre-j34apaufyahtr22qmixdxt-800205625901.us-west2.run.app';
+const GITHUB_APK_WORKFLOW_URL =
+  'https://github.com/willalvarezwa01-a11y/KajaPOS/actions/workflows/build-apks.yml';
+
+function buildTargetUrl(baseUrl: string, rolePathSuffix: string): string {
+  const cleanBase = (baseUrl || '').trim().replace(/\/+$/, '');
+  const cleanSuffix = rolePathSuffix.replace(/^\/+/, '');
+  return cleanSuffix ? `${cleanBase}/${cleanSuffix}` : `${cleanBase}/`;
+}
+
+function buildPwaBuilderUrl(appUrl: string): string {
+  return `https://www.pwabuilder.com/reportcard?site=${encodeURIComponent(appUrl)}`;
+}
 
 export const AppsHub: React.FC = () => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -25,11 +42,38 @@ export const AppsHub: React.FC = () => {
   const showAdmin = params.get('modo') === 'admin';
   const tenantId = params.get('negocio') || undefined;
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const detectedBasePath = resolveAppBasePath();
+  const currentBaseUrl = useMemo(() => {
+    if (!origin) return GITHUB_PAGES_BASE_URL;
+    return detectedBasePath === '/' ? origin : `${origin}${detectedBasePath.replace(/\/$/, '')}`;
+  }, [origin, detectedBasePath]);
+
+  const [apkBaseUrl, setApkBaseUrl] = useState<string>(() => {
+    if (typeof window === 'undefined') return GITHUB_PAGES_BASE_URL;
+    const h = window.location.hostname;
+    if (h === 'localhost' || h === '127.0.0.1') {
+      return LIVE_APP_BASE_URL;
+    }
+    return currentBaseUrl || GITHUB_PAGES_BASE_URL;
+  });
 
   const apps = useMemo(() => {
     const all = getKajaAppDefinitions(origin, tenantId);
     return showAdmin ? all : all.filter((a) => a.id !== 'admin');
   }, [origin, tenantId, showAdmin]);
+
+  const apkTargets = useMemo(() => {
+    const vendedorSuffix = '?app=vendedor';
+    const tiendaSuffix = tenantId
+      ? `catalogo.html?negocio=${encodeURIComponent(tenantId)}`
+      : 'catalogo.html';
+    const adminSuffix = 'admin.html';
+    return {
+      vendedor: buildTargetUrl(apkBaseUrl, vendedorSuffix),
+      tienda: buildTargetUrl(apkBaseUrl, tiendaSuffix),
+      admin: buildTargetUrl(apkBaseUrl, adminSuffix),
+    };
+  }, [apkBaseUrl, tenantId]);
 
   const copyText = (key: string, text: string) => {
     navigator.clipboard?.writeText(text).then(() => {
@@ -44,7 +88,7 @@ export const AppsHub: React.FC = () => {
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-4">
           <div className="flex items-center gap-3">
             <a
-              href="/"
+              href={withAppBase(showAdmin ? 'admin.html' : '')}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white px-3 py-1.5 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB]"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
@@ -71,6 +115,7 @@ export const AppsHub: React.FC = () => {
           {apps.map((app) => {
             const Icon =
               app.id === 'vendedor' ? Store : app.id === 'tienda' ? ShoppingBag : ShieldCheck;
+            const apkSiteUrl = apkTargets[app.id];
             return (
               <article
                 key={app.id}
@@ -137,24 +182,149 @@ export const AppsHub: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="border-t border-[#E4E7EC] bg-[#F9FAFB] p-4 flex items-center justify-between gap-2">
+                <div className="border-t border-[#E4E7EC] bg-[#F9FAFB] p-4 flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] text-[#667085]">
-                    Abre en Chrome → Instalar aplicación
+                    {showAdmin ? 'Instala en móvil o genera .APK' : 'Abre en Chrome → Instalar aplicación'}
                   </span>
-                  <a
-                    href={app.path}
-                    style={{ backgroundColor: app.accentColor }}
-                    className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold text-white hover:opacity-95 whitespace-nowrap"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    Abrir e instalar
-                    <ArrowUpRight className="h-3.5 w-3.5" />
-                  </a>
+                  <div className="flex items-center gap-2">
+                    {showAdmin && (
+                      <a
+                        href={buildPwaBuilderUrl(apkSiteUrl)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-xs font-semibold text-[#111827] hover:bg-[#F2F4F7] whitespace-nowrap"
+                      >
+                        <Package className="h-3.5 w-3.5 text-[#0F766E]" />
+                        Crear APK
+                      </a>
+                    )}
+                    <a
+                      href={app.path}
+                      style={{ backgroundColor: app.accentColor }}
+                      className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold text-white hover:opacity-95 whitespace-nowrap"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Abrir e instalar
+                      <ArrowUpRight className="h-3.5 w-3.5" />
+                    </a>
+                  </div>
                 </div>
               </article>
             );
           })}
         </section>
+
+        {showAdmin && (
+          <section
+            id="generar-apk"
+            className="rounded-2xl border border-[#0F766E]/25 bg-white p-6 space-y-5 shadow-xs"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#0F172A] text-white shrink-0">
+                  <Package className="h-5 w-5 text-teal-400" />
+                </div>
+                <div>
+                  <h2 className="text-base font-bold text-[#111827] font-display">
+                    Generador directo de los 3 archivos .APK (Android)
+                  </h2>
+                  <p className="mt-1 text-xs text-[#475467] leading-relaxed">
+                    Elige el dominio público que quieres dentro de las apps y descarga los{' '}
+                    <code className="font-mono">.apk</code> listos para compartir por WhatsApp.
+                  </p>
+                </div>
+              </div>
+
+              <a
+                href={GITHUB_APK_WORKFLOW_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 rounded-lg bg-[#0F172A] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#1E293B] whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5 text-teal-400" />
+                Compilar y descargar 3 APK en GitHub
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            </div>
+
+            <div className="rounded-xl border border-[#E4E7EC] bg-[#F9FAFB] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label
+                  htmlFor="apk-base-url"
+                  className="text-xs font-semibold text-[#344054] inline-flex items-center gap-1.5"
+                >
+                  <Globe className="h-3.5 w-3.5 text-[#0F766E]" />
+                  URL pública donde vive tu sistema:
+                </label>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setApkBaseUrl(LIVE_APP_BASE_URL)}
+                    className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                      apkBaseUrl === LIVE_APP_BASE_URL
+                        ? 'border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]'
+                        : 'border-[#D0D5DD] bg-white text-[#475467] hover:bg-[#F2F4F7]'
+                    }`}
+                  >
+                    Web en vivo (AI Studio)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setApkBaseUrl(GITHUB_PAGES_BASE_URL)}
+                    className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                      apkBaseUrl === GITHUB_PAGES_BASE_URL
+                        ? 'border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]'
+                        : 'border-[#D0D5DD] bg-white text-[#475467] hover:bg-[#F2F4F7]'
+                    }`}
+                  >
+                    GitHub Pages
+                  </button>
+                </div>
+              </div>
+              <input
+                id="apk-base-url"
+                type="url"
+                value={apkBaseUrl}
+                onChange={(e) => setApkBaseUrl(e.target.value)}
+                placeholder="https://..."
+                className="w-full rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 font-mono text-xs text-[#111827] focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/15"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {apps.map((app) => {
+                const targetUrl = apkTargets[app.id];
+                return (
+                  <div
+                    key={`apk-${app.id}`}
+                    className="rounded-xl border border-[#E4E7EC] bg-[#F9FAFB] p-4 flex flex-col justify-between gap-3"
+                  >
+                    <div>
+                      <p className="text-xs font-bold text-[#111827]">{app.name}.apk</p>
+                      <p className="font-mono text-[11px] text-[#667085] mt-0.5 truncate">
+                        {app.androidPackageId}
+                      </p>
+                      <p className="font-mono text-[10px] text-[#475467] mt-1.5 break-all line-clamp-2">
+                        {targetUrl}
+                      </p>
+                    </div>
+                    <a
+                      href={buildPwaBuilderUrl(targetUrl)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ backgroundColor: app.accentColor }}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-white hover:opacity-95"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Generar APK online
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         <section className="rounded-2xl border border-[#E4E7EC] bg-white p-6 space-y-4">
           <div className="flex items-start gap-3">
@@ -200,11 +370,9 @@ export const AppsHub: React.FC = () => {
                 Empaquetar archivos .APK firmados (Android)
               </p>
               <p className="text-xs text-[#475467] leading-relaxed">
-                Si quieres enviar instaladores <code className="font-mono">.apk</code> por WhatsApp
-                o subirlos a Google Play, usa los identificadores{' '}
-                <code className="font-mono">com.kajapos.*</code> con PWABuilder o Bubblewrap TWA
-                apuntando a las URLs de arriba. Cada una generará su APK firmado independiente sin
-                tocar código.
+                {showAdmin
+                  ? 'Usa los botones Generar APK online de arriba (PWABuilder) para bajar cada .apk al instante, o ejecuta el flujo Build 3 Android APKs en GitHub Actions.'
+                  : 'Solicita al administrador los archivos instaladores .apk si deseas instalarlos manualmente fuera del navegador.'}
               </p>
             </div>
           </div>

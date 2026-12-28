@@ -16,6 +16,7 @@ import {
   buildOrderToPosUrl,
   buildPublicCatalogSnapshot,
   buildWhatsAppUrl,
+  withAppBase,
 } from '../utils/posMath';
 
 interface ShareCatalogModalProps {
@@ -297,7 +298,7 @@ export const ShareCatalogModal: React.FC<ShareCatalogModalProps> = ({
               No se comparten costos, clientes ni llaves privadas. El enlace siempre abre tu tienda.
             </p>
             <a
-              href={`/apps.html?negocio=${encodeURIComponent(tenant.id)}`}
+              href={withAppBase(`apps.html?negocio=${encodeURIComponent(tenant.id)}`)}
               target="_blank"
               rel="noopener noreferrer"
               className="font-semibold text-[var(--brand-primary)] hover:underline whitespace-nowrap shrink-0"

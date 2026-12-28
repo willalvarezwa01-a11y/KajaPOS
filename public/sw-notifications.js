@@ -2,9 +2,10 @@
 
 self.addEventListener('notificationclick', function (event) {
   event.notification.close();
+  var scopeUrl = (self.registration && self.registration.scope) || self.location.origin + '/';
   var data = event.notification && event.notification.data ? event.notification.data : {};
-  var rawUrl = typeof data.url === 'string' && data.url ? data.url : '/';
-  var targetUrl = new URL(rawUrl, self.location.origin).href;
+  var rawUrl = typeof data.url === 'string' && data.url ? data.url : './';
+  var targetUrl = new URL(rawUrl, rawUrl.startsWith('/') ? self.location.origin : scopeUrl).href;
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (clientList) {
@@ -35,20 +36,22 @@ self.addEventListener('notificationclick', function (event) {
 
 self.addEventListener('push', function (event) {
   if (!event.data) return;
+  var scopeUrl = (self.registration && self.registration.scope) || self.location.origin + '/';
   var payload = {};
   try {
     payload = event.data.json();
   } catch (e) {
     payload = { title: 'KajaPOS', body: event.data.text() };
   }
+  var defaultIcon = new URL('pwa-192x192.png', scopeUrl).href;
   var title = payload.title || 'KajaPOS';
   var options = {
     body: payload.body || '',
-    icon: payload.icon || '/pwa-192x192.png',
-    badge: payload.badge || '/pwa-192x192.png',
+    icon: payload.icon || defaultIcon,
+    badge: payload.badge || defaultIcon,
     tag: payload.tag || 'kajapos-push',
     vibrate: [180, 90, 180],
-    data: { url: payload.url || '/' },
+    data: { url: payload.url || scopeUrl },
   };
   event.waitUntil(self.registration.showNotification(title, options));
 });
