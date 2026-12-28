@@ -127,7 +127,7 @@ export default defineConfig(() => {
               fileName === 'demo.html'
             ) {
               return html.replace(
-                /<link\s+rel=["']manifest["']\s+href=["']\/manifest\.webmanifest["'][^>]*>/gi,
+                /<link\s+rel=["']manifest["']\s+href=["'](?:[^"']*\/)?manifest\.webmanifest["'][^>]*>/gi,
                 ''
               );
             }
@@ -142,7 +142,7 @@ export default defineConfig(() => {
             if (fs.existsSync(fullPath)) {
               const raw = fs.readFileSync(fullPath, 'utf-8');
               const cleaned = raw.replace(
-                /<link\s+rel=["']manifest["']\s+href=["']\/manifest\.webmanifest["'][^>]*>/gi,
+                /<link\s+rel=["']manifest["']\s+href=["'](?:[^"']*\/)?manifest\.webmanifest["'][^>]*>/gi,
                 ''
               );
               if (cleaned !== raw) {
