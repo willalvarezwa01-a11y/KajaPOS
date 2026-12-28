@@ -7,13 +7,48 @@ on:
         description: "URL pública base de KajaPOS (sin barra final)"
         required: true
         default: "https://willalvarezwa01-a11y.github.io/KajaPOS"
+      version_name:
+        description: "Versión de lanzamiento (auto = 1.0.<run_number>)"
+        required: false
+        default: "auto"
+      release_notes:
+        description: "Notas visibles al actualizar desde la app"
+        required: false
+        default: "Mejoras de estabilidad, notificaciones reales y actualización directa desde la app."
+
+permissions:
+  contents: write
 
 jobs:
   build-apks:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Compute APK release version
+        id: release_meta
+        shell: bash
+        run: |
+          RAW_VER="${{ github.event.inputs.version_name }}"
+          RUN_NUM="${{ github.run_number }}"
+          if [ -z "$RAW_VER" ] || [ "$RAW_VER" = "auto" ]; then
+            VER_NAME="1.0.${RUN_NUM}"
+          else
+            VER_NAME="$RAW_VER"
+          fi
+          VER_CODE=$(node -e "
+            const v = process.argv[1];
+            const runNum = Number(process.argv[2]) || 1;
+            const m = v.match(/(\\d+)\\.(\\d+)\\.(\\d+)/);
+            const sem = m ? Number(m[1]) * 10000 + Number(m[2]) * 100 + Number(m[3]) : 10000 + runNum;
+            console.log(Math.max(100 + runNum, sem));
+          " "$VER_NAME" "$RUN_NUM")
+          echo "version_name=${VER_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VER_CODE}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=v${VER_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Release v${VER_NAME} (versionCode=${VER_CODE})"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -32,10 +67,11 @@ jobs:
           SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "$GITHUB_ENV"
+          echo "Using JAVA_HOME=${JAVA_HOME} and SDK_DIR=${SDK_DIR}"
           SDK_MANAGER=$(find "${SDK_DIR}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)
           if [ -n "$SDK_MANAGER" ]; then
             echo "$(dirname "$SDK_MANAGER")" >> "$GITHUB_PATH"
-            yes | "$SDK_MANAGER" --licenses >/dev/null 2>&1 || true
+            yes | "$SDK_MANAGER" --sdk_root="${SDK_DIR}" --licenses >/dev/null 2>&1 || true
           fi
           echo "${SDK_DIR}/platform-tools" >> "$GITHUB_PATH"
           npm install -g @bubblewrap/cli
@@ -59,15 +95,35 @@ jobs:
       - name: Build Vendedor, Tienda and Admin APKs
         shell: bash
         env:
+          CI: "true"
           BASE_URL: ${{ github.event.inputs.base_url || 'https://willalvarezwa01-a11y.github.io/KajaPOS' }}
+          VERSION_NAME: ${{ steps.release_meta.outputs.version_name }}
+          VERSION_CODE: ${{ steps.release_meta.outputs.version_code }}
+          RELEASE_NOTES: ${{ github.event.inputs.release_notes }}
           KEYSTORE_PATH: ${{ runner.temp }}/kajapos-release.jks
+          BUBBLEWRAP_KEYSTORE_PASSWORD: kajapos2026
+          BUBBLEWRAP_KEY_PASSWORD: kajapos2026
         run: |
           mkdir -p apks-out
           node - <<'NODE'
           const fs = require('fs');
           const http = require('http');
           const path = require('path');
-          const { execSync } = require('child_process');
+          const { spawn } = require('child_process');
+
+          const runCmd = (cmd, args, cwd) =>
+            new Promise((resolve, reject) => {
+              const child = spawn(cmd, args, {
+                cwd,
+                env: process.env,
+                stdio: ['ignore', 'inherit', 'inherit'],
+              });
+              child.on('error', reject);
+              child.on('exit', (code) => {
+                if (code === 0) resolve();
+                else reject(new Error(`${cmd} ${args.join(' ')} exited with code ${code}`));
+              });
+            });
 
           const publicDir = path.resolve('public');
           const server = http.createServer((req, res) => {
@@ -91,6 +147,8 @@ jobs:
               const parsed = new URL(rawBase);
               const basePath = parsed.pathname.replace(/\/+$/, '');
               const joinPath = (rel) => `${basePath}/${rel}`.replace(/\/+/g, '/');
+              const versionName = process.env.VERSION_NAME || '1.0.1';
+              const versionCode = Number(process.env.VERSION_CODE) || 101;
 
               const apps = [
                 {
@@ -138,6 +196,7 @@ jobs:
               ];
 
               for (const app of apps) {
+                console.log(`\n=== Building ${app.outputName} (${app.packageId}) v${versionName} (${versionCode}) ===`);
                 const dir = path.resolve(app.folder);
                 fs.mkdirSync(dir, { recursive: true });
                 const twaManifest = {
@@ -162,8 +221,8 @@ jobs:
                     path: process.env.KEYSTORE_PATH,
                     alias: 'kajapos',
                   },
-                  appVersionCode: 1,
-                  appVersionName: '1.0.0',
+                  appVersionCode: versionCode,
+                  appVersionName: versionName,
                   shortcuts: [],
                   generatorApp: 'bubblewrap-cli',
                   webManifestUrl: `${parsed.origin}${app.manifest}`,
@@ -179,7 +238,7 @@ jobs:
                   fingerprints: [],
                   additionalTrustedOrigins: [],
                   retainedBundles: [],
-                  appVersion: '1.0.0',
+                  appVersion: versionName,
                 };
 
                 fs.writeFileSync(
@@ -187,31 +246,53 @@ jobs:
                   JSON.stringify(twaManifest, null, 2)
                 );
 
-                execSync('bubblewrap update --skipVersionUpgrade', {
-                  cwd: dir,
-                  stdio: 'inherit',
-                });
-                execSync(
-                  `bubblewrap build --skipPwaValidation --keystorePath "${process.env.KEYSTORE_PATH}" --keystorePassword kajapos2026 --keyPassword kajapos2026 --keyAlias kajapos`,
-                  {
-                    cwd: dir,
-                    stdio: 'inherit',
-                  }
-                );
+                await runCmd('bubblewrap', ['update', '--skipVersionUpgrade'], dir);
+                await runCmd('bubblewrap', ['build', '--skipPwaValidation'], dir);
 
                 const signedApk = path.join(dir, 'app-release-signed.apk');
                 const fallbackApk = path.join(dir, 'app/build/outputs/apk/release/app-release-unsigned.apk');
                 const sourceApk = fs.existsSync(signedApk) ? signedApk : fallbackApk;
                 fs.copyFileSync(sourceApk, path.resolve('apks-out', app.outputName));
+                console.log(`=== Ready: apks-out/${app.outputName} ===`);
               }
+
+              fs.writeFileSync(
+                path.resolve('apks-out', 'kajapos-release.json'),
+                JSON.stringify(
+                  {
+                    versionCode,
+                    versionName,
+                    notes: process.env.RELEASE_NOTES || '',
+                    updatedAt: new Date().toISOString(),
+                  },
+                  null,
+                  2
+                )
+              );
             } finally {
               server.close();
             }
-          })();
+          })().catch((err) => {
+            console.error(err);
+            process.exit(1);
+          });
           NODE
 
-      - name: Upload 3 Android APK files
+      - name: Upload 3 Android APK files (Workflow Artifact)
         uses: actions/upload-artifact@v4
         with:
           name: KajaPOS-3-APKs
           path: apks-out/*.apk
+
+      - name: Publish GitHub Release for in-app APK updates
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release_meta.outputs.tag_name }}
+          name: KajaPOS APKs v${{ steps.release_meta.outputs.version_name }}
+          body: ${{ github.event.inputs.release_notes }}
+          make_latest: true
+          files: |
+            apks-out/KajaPOS-Vendedor.apk
+            apks-out/KajaPOS-Tienda.apk
+            apks-out/KajaPOS-Admin.apk
+            apks-out/kajapos-release.json

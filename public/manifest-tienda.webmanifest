@@ -29,5 +29,14 @@
       "type": "image/png",
       "purpose": "maskable"
     }
+  ],
+  "screenshots": [
+    {
+      "src": "./og-catalogo.jpg",
+      "sizes": "1200x675",
+      "type": "image/jpeg",
+      "form_factor": "wide",
+      "label": "KajaPOS Tienda — Catálogo general, ofertas y rastreo de envíos"
+    }
   ]
 }

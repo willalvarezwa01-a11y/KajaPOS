@@ -64,6 +64,15 @@ export default defineConfig(() => {
               purpose: 'maskable',
             },
           ],
+          screenshots: [
+            {
+              src: './og-kajapos.jpg',
+              sizes: '1200x675',
+              type: 'image/jpeg',
+              form_factor: 'wide',
+              label: 'KajaPOS Negocio — Punto de venta, pedidos y créditos',
+            },
+          ],
         },
         workbox: {
           importScripts: ['./sw-notifications.js'],

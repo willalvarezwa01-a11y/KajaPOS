@@ -422,6 +422,23 @@ service cloud.firestore {
         && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
     }
 
+    function isValidAppRelease(data) {
+      return data.keys().hasAll(['versionCode', 'versionName', 'notes', 'updatedAt'])
+        && data.keys().hasOnly([
+          'versionCode', 'versionName', 'notes',
+          'vendedorApkUrl', 'tiendaApkUrl', 'adminApkUrl',
+          'publishedBy', 'updatedAt'
+        ])
+        && data.versionCode is number && data.versionCode >= 1 && data.versionCode <= 999999
+        && data.versionName is string && data.versionName.size() >= 1 && data.versionName.size() <= 32
+        && data.notes is string && data.notes.size() <= 600
+        && data.updatedAt is string && data.updatedAt.size() <= 40
+        && (!('vendedorApkUrl' in data) || (data.vendedorApkUrl is string && data.vendedorApkUrl.size() <= 300))
+        && (!('tiendaApkUrl' in data) || (data.tiendaApkUrl is string && data.tiendaApkUrl.size() <= 300))
+        && (!('adminApkUrl' in data) || (data.adminApkUrl is string && data.adminApkUrl.size() <= 300))
+        && (!('publishedBy' in data) || (data.publishedBy is string && data.publishedBy.size() <= 120));
+    }
+
     // Super admin marker collection
     match /admins/{adminUid} {
       allow get: if isVerified() && request.auth.uid == adminUid;
@@ -612,6 +629,16 @@ service cloud.firestore {
           && isValidOrderTracking(incoming(), tenantId);
         allow delete: if isValidId(tenantId) && isValidId(orderId) && (isSuperAdmin() || isTenantOwner(tenantId));
       }
+    }
+
+    // Public release metadata for in-app Android APK updates (writable only by super admin)
+    match /publicReleases/{releaseId} {
+      allow get: if isValidId(releaseId);
+      allow list: if false;
+      allow create, update: if isValidId(releaseId)
+        && isSuperAdmin()
+        && isValidAppRelease(incoming());
+      allow delete: if isValidId(releaseId) && isSuperAdmin();
     }
   }
 }

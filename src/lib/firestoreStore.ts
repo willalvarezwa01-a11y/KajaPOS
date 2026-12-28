@@ -15,6 +15,7 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import type {
+  AppReleaseManifest,
   CashClosure,
   CreditAccount,
   Customer,
@@ -37,8 +38,11 @@ import {
   deriveCustomerCredentialIds,
   generateSalt,
   getShippingStatusMeta,
+  GITHUB_APK_RELEASES_API_URL,
   isSuperAdminEmail,
   normalizeCustomerPhone,
+  parseGitHubReleaseToApkManifest,
+  type GitHubReleasePayloadLike,
 } from '../utils/posMath';
 
 function requireDb() {
@@ -960,6 +964,92 @@ export async function fetchStorefrontCustomerAccountsCloud(
     return Array.from(byId.values());
   } catch {
     return localList;
+  }
+}
+
+export const STORAGE_KEY_APK_RELEASE = 'kajapos_public_apk_release_v1';
+
+export function loadLocalApkRelease(): AppReleaseManifest | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_APK_RELEASE);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AppReleaseManifest;
+    if (!parsed || typeof parsed.versionCode !== 'number') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchPublicApkReleaseCloud(): Promise<AppReleaseManifest | null> {
+  const local = loadLocalApkRelease();
+  if (!db) return local;
+  try {
+    const snap = await getDoc(doc(db, 'publicReleases', 'apks'));
+    if (!snap.exists()) return local;
+    const data = snap.data() as Omit<AppReleaseManifest, 'source'>;
+    const release: AppReleaseManifest = { ...data, source: 'firestore' };
+    try {
+      localStorage.setItem(STORAGE_KEY_APK_RELEASE, JSON.stringify(release));
+    } catch {
+      // ignore storage errors
+    }
+    return release;
+  } catch {
+    return local;
+  }
+}
+
+export async function savePublicApkReleaseCloud(
+  manifest: Omit<AppReleaseManifest, 'source'>
+): Promise<void> {
+  const clean: Omit<AppReleaseManifest, 'source'> = {
+    versionCode: Math.min(999999, Math.max(1, Math.round(Number(manifest.versionCode) || 1))),
+    versionName: (manifest.versionName || '1.0.0').trim().slice(0, 32),
+    notes: (manifest.notes || '').trim().slice(0, 600),
+    ...(manifest.vendedorApkUrl?.trim()
+      ? { vendedorApkUrl: manifest.vendedorApkUrl.trim().slice(0, 300) }
+      : {}),
+    ...(manifest.tiendaApkUrl?.trim()
+      ? { tiendaApkUrl: manifest.tiendaApkUrl.trim().slice(0, 300) }
+      : {}),
+    ...(manifest.adminApkUrl?.trim()
+      ? { adminApkUrl: manifest.adminApkUrl.trim().slice(0, 300) }
+      : {}),
+    ...(manifest.publishedBy?.trim()
+      ? { publishedBy: manifest.publishedBy.trim().slice(0, 120) }
+      : {}),
+    updatedAt: manifest.updatedAt || new Date().toISOString(),
+  };
+
+  try {
+    localStorage.setItem(
+      STORAGE_KEY_APK_RELEASE,
+      JSON.stringify({ ...clean, source: 'local' satisfies AppReleaseManifest['source'] })
+    );
+  } catch {
+    // ignore storage errors
+  }
+
+  if (!db) return;
+  try {
+    await setDoc(doc(db, 'publicReleases', 'apks'), clean);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'publicReleases/apks');
+  }
+}
+
+export async function fetchGitHubLatestApkRelease(): Promise<AppReleaseManifest | null> {
+  try {
+    const res = await fetch(GITHUB_APK_RELEASES_API_URL, {
+      headers: { Accept: 'application/vnd.github+json' },
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as GitHubReleasePayloadLike | GitHubReleasePayloadLike[];
+    return parseGitHubReleaseToApkManifest(json);
+  } catch {
+    return null;
   }
 }
 

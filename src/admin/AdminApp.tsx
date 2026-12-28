@@ -10,6 +10,7 @@ import {
   Lock,
   LogOut,
   MessageCircle,
+  Package,
   Plus,
   RefreshCw,
   Search,
@@ -19,6 +20,9 @@ import {
   Unlock,
 } from 'lucide-react';
 import { PWAInstallButton } from '../components/PWAInstallButton';
+import { AppUpdateModal } from '../components/AppUpdateModal';
+import { useAppUpdater } from '../hooks/useAppUpdater';
+import { AdminApkReleaseModal } from './AdminApkReleaseModal';
 import type { CurrencyCode, Tenant, TenantDatabase, TenantMember } from '../types/pos';
 import { SEED_DATABASES, SEED_TENANTS } from '../data/seedData';
 import {
@@ -142,6 +146,9 @@ export function AdminApp() {
   const [generatorOpen, setGeneratorOpen] = useState(false);
   const [selectedTenantId, setSelectedTenantId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [apkReleaseModalOpen, setApkReleaseModalOpen] = useState(false);
+  const [gateUpdateModalOpen, setGateUpdateModalOpen] = useState(false);
+  const appUpdater = useAppUpdater('admin');
   const [toast, setToast] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
 
@@ -520,6 +527,17 @@ export function AdminApp() {
                 <Smartphone className="h-3.5 w-3.5 text-[#0F766E]" />
                 <span>3 Apps / APK</span>
               </a>
+              <button
+                type="button"
+                onClick={() => setGateUpdateModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB]"
+              >
+                <RefreshCw className="h-3.5 w-3.5 text-[#0F766E]" />
+                <span>Actualizar</span>
+                {(appUpdater.hasApkUpdate || appUpdater.hasSwUpdate) && (
+                  <span className="h-2 w-2 rounded-full bg-[#EA580C]" />
+                )}
+              </button>
               <a
                 href={withAppBase('')}
                 className="inline-flex items-center gap-1 text-xs font-semibold text-[#475467] hover:text-[#0F766E]"
@@ -530,6 +548,25 @@ export function AdminApp() {
             </div>
           </div>
         </div>
+        <AppUpdateModal
+          open={gateUpdateModalOpen}
+          onClose={() => setGateUpdateModalOpen(false)}
+          role="admin"
+          appLabel="KajaPOS Admin"
+          accentColor="#0F172A"
+          installedVersionCode={appUpdater.installedVersionCode}
+          installedVersionName={appUpdater.installedVersionName}
+          remoteRelease={appUpdater.remoteRelease}
+          hasApkUpdate={appUpdater.hasApkUpdate}
+          hasSwUpdate={appUpdater.hasSwUpdate}
+          checking={appUpdater.checking}
+          applyingWebUpdate={appUpdater.applyingWebUpdate}
+          lastCheckedAt={appUpdater.lastCheckedAt}
+          apkDownloadUrl={appUpdater.apkDownloadUrl}
+          onCheckNow={appUpdater.checkNow}
+          onApplyWebUpdate={appUpdater.applyWebUpdate}
+          onMarkInstalled={appUpdater.markInstalledVersion}
+        />
       </div>
     );
   }
@@ -574,6 +611,17 @@ export function AdminApp() {
               <Smartphone className="h-3.5 w-3.5 text-teal-300" />
               <span>3 Apps / APK</span>
             </a>
+            <button
+              type="button"
+              onClick={() => setApkReleaseModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800 whitespace-nowrap"
+            >
+              <Package className="h-3.5 w-3.5 text-amber-400" />
+              <span>Actualizar APKs</span>
+              {(appUpdater.hasApkUpdate || appUpdater.hasSwUpdate) && (
+                <span className="h-2 w-2 rounded-full bg-[#EA580C]" />
+              )}
+            </button>
             <a
               href={withAppBase('')}
               className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800 whitespace-nowrap"
@@ -959,6 +1007,25 @@ export function AdminApp() {
           onDeleteTenant={handleDeleteTenant}
         />
       )}
+
+      <AdminApkReleaseModal
+        open={apkReleaseModalOpen}
+        onClose={() => setApkReleaseModalOpen(false)}
+        adminEmail={user?.email || SUPER_ADMIN_EMAIL}
+        isCloudMode={mode === 'cloud'}
+        installedVersionCode={appUpdater.installedVersionCode}
+        installedVersionName={appUpdater.installedVersionName}
+        remoteRelease={appUpdater.remoteRelease}
+        hasApkUpdate={appUpdater.hasApkUpdate}
+        hasSwUpdate={appUpdater.hasSwUpdate}
+        applyingWebUpdate={appUpdater.applyingWebUpdate}
+        apkDownloadUrl={appUpdater.apkDownloadUrl}
+        onApplyWebUpdate={appUpdater.applyWebUpdate}
+        onMarkInstalled={appUpdater.markInstalledVersion}
+        onPublished={() => {
+          appUpdater.checkNow().catch(() => {});
+        }}
+      />
 
       {toast && (
         <div

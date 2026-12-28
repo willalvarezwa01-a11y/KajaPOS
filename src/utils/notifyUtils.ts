@@ -103,16 +103,35 @@ export function sendBrowserNotification(
   };
 
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker
-      .getRegistration()
+    const resolveRegistration = async (): Promise<ServiceWorkerRegistration | undefined> => {
+      try {
+        const direct = await navigator.serviceWorker.getRegistration();
+        if (direct && typeof direct.showNotification === 'function') return direct;
+      } catch {
+        // continue to ready race
+      }
+      try {
+        const readyReg = await Promise.race<ServiceWorkerRegistration | undefined>([
+          navigator.serviceWorker.ready,
+          new Promise<undefined>((resolve) => window.setTimeout(() => resolve(undefined), 1500)),
+        ]);
+        if (readyReg && typeof readyReg.showNotification === 'function') return readyReg;
+      } catch {
+        // ignore ready error
+      }
+      return undefined;
+    };
+
+    resolveRegistration()
       .then((reg) => {
-        if (reg && typeof reg.showNotification === 'function') {
+        if (reg) {
           const swOptions = {
             body,
             tag: opts.tag,
             icon,
             badge,
             vibrate: [180, 90, 180],
+            renotify: true,
             data: { url: targetUrl },
           } as NotificationOptions;
           return reg.showNotification(title, swOptions);

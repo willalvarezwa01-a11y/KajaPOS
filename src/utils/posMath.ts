@@ -1799,4 +1799,136 @@ export function resolveNotificationDeepLink(
   return join('admin.html');
 }
 
+export const APP_APK_BASELINE_VERSION = {
+  versionCode: 1,
+  versionName: '1.0.0',
+} as const;
 
+export const GITHUB_APK_RELEASES_API_URL =
+  'https://api.github.com/repos/willalvarezwa01-a11y/KajaPOS/releases?per_page=5';
+
+export const DEFAULT_GITHUB_APK_URLS: Record<KajaAppRole, string> = {
+  vendedor:
+    'https://github.com/willalvarezwa01-a11y/KajaPOS/releases/latest/download/KajaPOS-Vendedor.apk',
+  tienda:
+    'https://github.com/willalvarezwa01-a11y/KajaPOS/releases/latest/download/KajaPOS-Tienda.apk',
+  admin:
+    'https://github.com/willalvarezwa01-a11y/KajaPOS/releases/latest/download/KajaPOS-Admin.apk',
+};
+
+export interface GitHubReleaseAssetLike {
+  name?: string;
+  browser_download_url?: string;
+}
+
+export interface GitHubReleasePayloadLike {
+  tag_name?: string;
+  name?: string;
+  body?: string;
+  published_at?: string;
+  updated_at?: string;
+  draft?: boolean;
+  prerelease?: boolean;
+  assets?: GitHubReleaseAssetLike[];
+}
+
+export function parseGitHubReleaseToApkManifest(
+  payload: GitHubReleasePayloadLike | GitHubReleasePayloadLike[] | null | undefined
+): import('../types/pos').AppReleaseManifest | null {
+  if (!payload) return null;
+  if (Array.isArray(payload)) {
+    for (const entry of payload) {
+      if (entry?.draft || entry?.prerelease) continue;
+      const parsed = parseGitHubReleaseToApkManifest(entry);
+      if (parsed) return parsed;
+    }
+    return null;
+  }
+  if (payload.draft) return null;
+  const assets = Array.isArray(payload.assets) ? payload.assets : [];
+  const findApk = (needle: string): string | undefined => {
+    const match = assets.find((a) => {
+      const n = (a?.name || '').toLowerCase();
+      return n.endsWith('.apk') && n.includes(needle);
+    });
+    return match?.browser_download_url?.trim().slice(0, 300) || undefined;
+  };
+
+  const vendedorApkUrl = findApk('vendedor');
+  const tiendaApkUrl = findApk('tienda');
+  const adminApkUrl = findApk('admin');
+  if (!vendedorApkUrl && !tiendaApkUrl && !adminApkUrl) {
+    return null;
+  }
+
+  const rawTag = String(payload.tag_name || payload.name || '').trim();
+  let versionCode = 0;
+  const explicitBuildMatch = rawTag.match(/(?:v|build|apk-v)[^\d]*(\d{2,6})/i);
+  if (explicitBuildMatch) {
+    versionCode = Number(explicitBuildMatch[1]) || 0;
+  }
+  const semverMatch = rawTag.match(/(\d+)\.(\d+)\.(\d+)/);
+  if (semverMatch) {
+    const major = Number(semverMatch[1]) || 0;
+    const minor = Number(semverMatch[2]) || 0;
+    const patch = Number(semverMatch[3]) || 0;
+    const derived = major * 10000 + minor * 100 + patch;
+    if (derived > versionCode) versionCode = derived;
+  }
+  if (versionCode < 2) {
+    // Any published release with APK assets is newer than baseline v1.0.0 (code 1)
+    versionCode = 101;
+  }
+
+  const versionName = semverMatch
+    ? `${semverMatch[1]}.${semverMatch[2]}.${semverMatch[3]}`
+    : rawTag.replace(/^apk-v/i, '').slice(0, 32) || '1.0.1';
+
+  return {
+    versionCode: Math.min(999999, Math.max(1, Math.round(versionCode))),
+    versionName: versionName.slice(0, 32),
+    notes: (payload.body || 'Mejoras generales, notificaciones y compatibilidad móvil.').trim().slice(0, 600),
+    ...(vendedorApkUrl ? { vendedorApkUrl } : {}),
+    ...(tiendaApkUrl ? { tiendaApkUrl } : {}),
+    ...(adminApkUrl ? { adminApkUrl } : {}),
+    updatedAt: payload.published_at || payload.updated_at || new Date().toISOString(),
+    source: 'github',
+  };
+}
+
+export function pickNewerApkRelease(
+  primary: import('../types/pos').AppReleaseManifest | null,
+  secondary: import('../types/pos').AppReleaseManifest | null
+): import('../types/pos').AppReleaseManifest | null {
+  if (!primary) return secondary;
+  if (!secondary) return primary;
+  if (secondary.versionCode > primary.versionCode) return secondary;
+  if (primary.versionCode > secondary.versionCode) return primary;
+  const tPrimary = Date.parse(primary.updatedAt || '') || 0;
+  const tSecondary = Date.parse(secondary.updatedAt || '') || 0;
+  return tSecondary > tPrimary ? secondary : primary;
+}
+
+export function hasApkUpdateAvailable(
+  installedVersionCode: number,
+  remote: Pick<import('../types/pos').AppReleaseManifest, 'versionCode'> | null | undefined
+): boolean {
+  if (!remote) return false;
+  return Number(remote.versionCode || 0) > Number(installedVersionCode || 0);
+}
+
+export function resolveApkDownloadUrlForRole(
+  role: KajaAppRole,
+  remote?: Pick<
+    import('../types/pos').AppReleaseManifest,
+    'vendedorApkUrl' | 'tiendaApkUrl' | 'adminApkUrl'
+  > | null
+): string {
+  const custom =
+    role === 'vendedor'
+      ? remote?.vendedorApkUrl
+      : role === 'tienda'
+      ? remote?.tiendaApkUrl
+      : remote?.adminApkUrl;
+  return custom?.trim() || DEFAULT_GITHUB_APK_URLS[role];
+}

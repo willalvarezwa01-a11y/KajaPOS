@@ -86,27 +86,28 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
   return (
     <div className="min-h-screen bg-[#F6F7F9] flex flex-col">
       <header className="w-full border-b border-[#E4E7EC] bg-white">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-8 px-6 py-4">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 sm:gap-8 px-4 sm:px-6 py-3.5 sm:py-4">
           <a
             href="#inicio"
-            className="text-xl font-bold tracking-tight text-[#111827] font-display whitespace-nowrap shrink-0"
+            className="text-lg sm:text-xl font-bold tracking-tight text-[#111827] font-display whitespace-nowrap shrink-0"
           >
             KajaPOS
           </a>
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <a
               href={withAppBase('catalogo.html')}
               className="hidden sm:inline-flex items-center rounded-lg border border-[#D0D5DD] bg-white px-3.5 py-2 text-sm font-semibold text-[#344054] hover:bg-[#F9FAFB] transition-colors whitespace-nowrap shrink-0"
             >
               Ver catálogo
             </a>
-            <PWAInstallButton compact label="Instalar App Vendedor" appTitle="KajaPOS Negocio" />
+            <PWAInstallButton compact label="Instalar App" appTitle="KajaPOS Negocio" showHelperFallback />
             <button
               type="button"
               onClick={onEnterDemo}
-              className="rounded-lg bg-[#0F766E] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0D645E] transition-colors whitespace-nowrap shrink-0"
+              className="rounded-lg bg-[#0F766E] px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-[#0D645E] transition-colors whitespace-nowrap shrink-0"
             >
-              Abrir caja demo
+              <span className="sm:hidden">Caja demo</span>
+              <span className="hidden sm:inline">Abrir caja demo</span>
             </button>
           </div>
         </div>

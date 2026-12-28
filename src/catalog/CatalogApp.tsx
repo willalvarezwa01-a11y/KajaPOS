@@ -74,6 +74,8 @@ import {
   sendBrowserNotification,
 } from '../utils/notifyUtils';
 import { PWAInstallButton } from '../components/PWAInstallButton';
+import { AppUpdateModal } from '../components/AppUpdateModal';
+import { useAppUpdater } from '../hooks/useAppUpdater';
 import {
   createPendingOrderCloud,
   fetchAllPublicCatalogsCloud,
@@ -205,8 +207,46 @@ export function CatalogApp() {
   const [notifPermission, setNotifPermission] = useState(() =>
     getBrowserNotificationPermission()
   );
+  const [notifBannerDismissed, setNotifBannerDismissed] = useState(false);
+  const [brokenImageKeys, setBrokenImageKeys] = useState<Record<string, boolean>>({});
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const appUpdater = useAppUpdater('tienda');
 
   const [copiedLink, setCopiedLink] = useState(false);
+
+  const handleEnableNotifications = async () => {
+    const perm = await requestBrowserNotificationPermission();
+    setNotifPermission(perm);
+    if (perm === 'granted') {
+      playSoftNotificationChime();
+      sendBrowserNotification(
+        'Avisos de envío activos',
+        'Te notificaremos cuando tu pedido esté En tránsito, Listo o Entregado.',
+        {
+          tag: 'kajapos-shopper-ready',
+          url: resolveNotificationDeepLink('tienda', {
+            tenantId: focusedSeller?.id || requestedTenantId || undefined,
+          }),
+          icon: '/tienda-192x192.png',
+        }
+      );
+    }
+  };
+
+  const handleSendTestNotification = () => {
+    playSoftNotificationChime();
+    sendBrowserNotification(
+      'Prueba de aviso · Tienda Kaja',
+      'Así recibirás tus actualizaciones de pedido en el celular.',
+      {
+        tag: `kajapos-shopper-test-${Date.now()}`,
+        url: resolveNotificationDeepLink('tienda', {
+          tenantId: focusedSeller?.id || requestedTenantId || undefined,
+        }),
+        icon: '/tienda-192x192.png',
+      }
+    );
+  };
 
   const requestedTenantId = useMemo(() => {
     if (typeof window === 'undefined') return '';
@@ -945,9 +985,9 @@ export function CatalogApp() {
         }`}
       >
         <div className="mx-auto max-w-6xl px-4 sm:px-6 py-3 space-y-2.5">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center justify-between gap-2 sm:gap-3">
             {/* Brand Logo + Name */}
-            <div className="flex items-center gap-2.5 min-w-0 shrink-0">
+            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1 md:flex-none">
               {focusedSeller?.logoUrl ? (
                 <img
                   src={focusedSeller.logoUrl}
@@ -966,12 +1006,12 @@ export function CatalogApp() {
                   {focusedSeller ? getBusinessInitials(focusedSeller.businessName) : <Store className="h-5 w-5" />}
                 </div>
               )}
-              <div className="min-w-0">
-                <h1 className="text-sm sm:text-base font-bold tracking-tight font-display truncate max-w-[155px] sm:max-w-[220px]">
+              <div className="min-w-0 flex-1 md:flex-none">
+                <h1 className="text-sm sm:text-base font-bold tracking-tight font-display truncate max-w-full sm:max-w-[220px]">
                   {focusedSeller ? focusedSeller.businessName : 'Catálogo General'}
                 </h1>
                 <p
-                  className={`text-[10px] sm:text-[11px] truncate max-w-[155px] sm:max-w-[220px] ${
+                  className={`text-[10px] sm:text-[11px] truncate max-w-full sm:max-w-[220px] ${
                     headerIsBrand || headerIsDark ? 'opacity-80' : 'text-[#667085]'
                   }`}
                 >
@@ -1009,6 +1049,7 @@ export function CatalogApp() {
                   label="Instalar App"
                   appTitle="Tienda Kaja"
                   darkSurface={headerIsBrand || headerIsDark}
+                  showHelperFallback
                 />
               </div>
               {shopper ? (
@@ -1148,6 +1189,68 @@ export function CatalogApp() {
 
       {/* Banner + Seller Switcher Strip (General Marketplace vs Focused Storefront) */}
       <section className="mx-auto w-full max-w-6xl px-4 sm:px-6 pt-4 space-y-3">
+        {notifPermission === 'default' && !notifBannerDismissed && !isOrderToPosMode && (
+          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#FED7AA] bg-[#FFF7ED] px-3.5 py-2.5 text-xs text-[#9A3412]">
+            <div className="flex items-center gap-2 min-w-0">
+              <Bell className="h-4 w-4 text-[#EA580C] shrink-0" />
+              <span className="font-medium leading-snug">
+                Activa notificaciones reales para enterarte cuando envíen o entreguen tu pedido.
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <PWAInstallButton
+                compact
+                label="Instalar App"
+                appTitle="Tienda Kaja"
+                showHelperFallback
+              />
+              <button
+                type="button"
+                onClick={handleEnableNotifications}
+                className="rounded-lg bg-[#EA580C] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#C2410C]"
+              >
+                Activar avisos
+              </button>
+              <button
+                type="button"
+                aria-label="Cerrar aviso de notificaciones"
+                onClick={() => setNotifBannerDismissed(true)}
+                className="rounded-md p-1 text-[#9A3412]/70 hover:bg-[#FFEDD5]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+        {appUpdater.showBanner && !isOrderToPosMode && (
+          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-2.5 text-xs text-[#92400E]">
+            <div className="flex items-center gap-2 min-w-0">
+              <RefreshCw className="h-4 w-4 text-[#D97706] shrink-0" />
+              <span className="font-medium leading-snug">
+                {appUpdater.hasApkUpdate
+                  ? `Nueva versión APK v${appUpdater.remoteRelease?.versionName || ''} lista para Tienda Kaja.`
+                  : 'Hay una actualización rápida lista para Tienda Kaja.'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setUpdateModalOpen(true)}
+                className="rounded-lg bg-[#D97706] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#B45309]"
+              >
+                Actualizar app
+              </button>
+              <button
+                type="button"
+                aria-label="Ocultar aviso de actualización"
+                onClick={appUpdater.dismissBanner}
+                className="rounded-md p-1 text-[#92400E]/70 hover:bg-[#FEF3C7]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
         <div
           style={
             isOrderToPosMode
@@ -1398,15 +1501,21 @@ export function CatalogApp() {
                       onClick={() => openProductDetail(entry)}
                       className="h-full w-full text-left block p-2"
                     >
-                      {imgs[0] ? (
+                      {imgs[0] && !brokenImageKeys[`${seller.id}-${p.id}`] ? (
                         <img
                           src={imgs[0]}
                           alt={p.name}
                           loading="lazy"
+                          onError={() =>
+                            setBrokenImageKeys((prev) => ({
+                              ...prev,
+                              [`${seller.id}-${p.id}`]: true,
+                            }))
+                          }
                           className="h-full w-full object-contain transition-transform duration-300 group-hover:scale-105"
                         />
                       ) : (
-                        <div className="flex h-full w-full flex-col items-center justify-center bg-[#F8FAFC] p-3 text-center">
+                        <div className="flex h-full w-full flex-col items-center justify-center rounded-lg bg-[#F8FAFC] p-3 text-center">
                           <span className="font-mono text-sm font-bold text-[#94A3B8]">
                             {p.sku || getBusinessInitials(p.name)}
                           </span>
@@ -2325,10 +2434,7 @@ export function CatalogApp() {
                     {notifPermission === 'default' && (
                       <button
                         type="button"
-                        onClick={async () => {
-                          const perm = await requestBrowserNotificationPermission();
-                          setNotifPermission(perm);
-                        }}
+                        onClick={handleEnableNotifications}
                         className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#FED7AA] bg-[#FFF7ED] px-4 py-2.5 text-xs font-bold text-[#C2410C] hover:bg-[#FFEDD5]"
                       >
                         <Bell className="h-4 w-4" />
@@ -2888,32 +2994,60 @@ export function CatalogApp() {
             </div>
 
             <div className="flex-1 overflow-y-auto p-5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 md:hidden">
-                <PWAInstallButton
-                  compact
-                  label="Instalar App Tienda"
-                  appTitle="Tienda Kaja"
-                  showHelperFallback
-                />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="md:hidden">
+                  <PWAInstallButton
+                    compact
+                    label="Instalar App Tienda"
+                    appTitle="Tienda Kaja"
+                    showHelperFallback
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setUpdateModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB]"
+                >
+                  <RefreshCw className="h-3.5 w-3.5 text-[#EA580C]" />
+                  <span>Actualizar app / APK</span>
+                  {(appUpdater.hasApkUpdate || appUpdater.hasSwUpdate) && (
+                    <span className="h-2 w-2 rounded-full bg-[#EA580C]" />
+                  )}
+                </button>
               </div>
-              {trackedEntries.length > 0 && notifPermission === 'default' && (
-                <div className="flex items-center justify-between gap-2 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 py-2.5 text-xs text-[#1E3A8A]">
+              {notifPermission === 'default' ? (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-[#FED7AA] bg-[#FFF7ED] px-3.5 py-2.5 text-xs text-[#9A3412]">
                   <span className="inline-flex items-center gap-1.5 font-medium">
-                    <Bell className="h-3.5 w-3.5 shrink-0" />
+                    <Bell className="h-3.5 w-3.5 shrink-0 text-[#EA580C]" />
                     Activa avisos cuando tu envío cambie de estado
                   </span>
                   <button
                     type="button"
-                    onClick={async () => {
-                      const perm = await requestBrowserNotificationPermission();
-                      setNotifPermission(perm);
-                    }}
-                    className="rounded-md bg-[#1D4ED8] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#1E40AF] shrink-0"
+                    onClick={handleEnableNotifications}
+                    className="rounded-md bg-[#EA580C] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#C2410C] shrink-0"
                   >
                     Activar
                   </button>
                 </div>
-              )}
+              ) : notifPermission === 'granted' ? (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] px-3.5 py-2.5 text-xs text-[#166534]">
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    <Bell className="h-3.5 w-3.5 shrink-0 text-[#15803D]" />
+                    Avisos reales activos en este teléfono
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleSendTestNotification}
+                    className="rounded-md border border-[#86EFAC] bg-white px-2.5 py-1 text-[11px] font-bold text-[#15803D] hover:bg-[#DCFCE7] shrink-0"
+                  >
+                    Probar aviso
+                  </button>
+                </div>
+              ) : notifPermission === 'denied' ? (
+                <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-[11px] text-[#B91C1C]">
+                  Permiso de notificaciones bloqueado. Actívalo en el icono del candado de Chrome para recibir alertas de envío.
+                </div>
+              ) : null}
               {!shopper && trackedEntries.length === 0 && (
                 <div className="rounded-xl border border-[#E4E7EC] bg-[#F9FAFB] p-4 text-center space-y-2.5">
                   <Package className="mx-auto h-7 w-7 text-[#98A2B3]" />
@@ -3100,6 +3234,25 @@ export function CatalogApp() {
           </div>
         </div>
       )}
+      <AppUpdateModal
+        open={updateModalOpen}
+        onClose={() => setUpdateModalOpen(false)}
+        role="tienda"
+        appLabel="Tienda Kaja"
+        accentColor="#EA580C"
+        installedVersionCode={appUpdater.installedVersionCode}
+        installedVersionName={appUpdater.installedVersionName}
+        remoteRelease={appUpdater.remoteRelease}
+        hasApkUpdate={appUpdater.hasApkUpdate}
+        hasSwUpdate={appUpdater.hasSwUpdate}
+        checking={appUpdater.checking}
+        applyingWebUpdate={appUpdater.applyingWebUpdate}
+        lastCheckedAt={appUpdater.lastCheckedAt}
+        apkDownloadUrl={appUpdater.apkDownloadUrl}
+        onCheckNow={appUpdater.checkNow}
+        onApplyWebUpdate={appUpdater.applyWebUpdate}
+        onMarkInstalled={appUpdater.markInstalledVersion}
+      />
     </div>
   );
 }

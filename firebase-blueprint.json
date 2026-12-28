@@ -329,6 +329,22 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["folio", "tenantId", "itemCount", "estimatedTotal", "currency", "status", "createdAt"]
+    },
+    "AppReleaseManifest": {
+      "title": "AppReleaseManifest",
+      "description": "Metadatos públicos de la última versión publicada de las APK Android para actualización desde la app.",
+      "type": "object",
+      "properties": {
+        "versionCode": { "type": "number" },
+        "versionName": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "notes": { "type": "string", "maxLength": 600 },
+        "vendedorApkUrl": { "type": "string", "maxLength": 300 },
+        "tiendaApkUrl": { "type": "string", "maxLength": 300 },
+        "adminApkUrl": { "type": "string", "maxLength": 300 },
+        "publishedBy": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 40 }
+      },
+      "required": ["versionCode", "versionName", "notes", "updatedAt"]
     }
   },
   "firestore": {
@@ -391,6 +407,10 @@
     "/publicCatalogs/{tenantId}/orderTracking/{orderId}": {
       "schema": { "$ref": "#/entities/StoreOrderTracking" },
       "description": "Seguimiento sin PII del estado de cobro y envío para el historial Mis compras."
+    },
+    "/publicReleases/{releaseId}": {
+      "schema": { "$ref": "#/entities/AppReleaseManifest" },
+      "description": "Última versión y enlaces de descarga directa de las 3 APK Android."
     }
   }
 }

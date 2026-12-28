@@ -38,6 +38,10 @@ import {
   getEffectiveUnitPrice,
   getKajaAppDefinitions,
   getOfferDiscountPercent,
+  hasApkUpdateAvailable,
+  parseGitHubReleaseToApkManifest,
+  pickNewerApkRelease,
+  resolveApkDownloadUrlForRole,
   resolveNotificationDeepLink,
   getProductImages,
   getShippingStatusMeta,
@@ -859,6 +863,51 @@ test('3-app architecture definitions and notification deep-links stay distinct a
     '/KajaPOS/catalogo.html?compras=1&negocio=tienda-norte'
   );
 });
+
+test('in-app APK release parser, comparator, and role download resolver work accurately', () => {
+  assert.equal(parseGitHubReleaseToApkManifest(null), null);
+  assert.equal(parseGitHubReleaseToApkManifest([]), null);
+  assert.equal(
+    parseGitHubReleaseToApkManifest({ tag_name: 'v1.0.2', assets: [{ name: 'readme.txt', browser_download_url: 'https://x/r.txt' }] }),
+    null
+  );
+
+  const gh = parseGitHubReleaseToApkManifest({
+    tag_name: 'v1.0.12',
+    body: 'Nueva versión con actualización desde la app',
+    published_at: '2026-12-28T18:00:00.000Z',
+    assets: [
+      { name: 'KajaPOS-Vendedor.apk', browser_download_url: 'https://github.com/org/repo/releases/download/v1.0.12/KajaPOS-Vendedor.apk' },
+      { name: 'KajaPOS-Tienda.apk', browser_download_url: 'https://github.com/org/repo/releases/download/v1.0.12/KajaPOS-Tienda.apk' },
+      { name: 'KajaPOS-Admin.apk', browser_download_url: 'https://github.com/org/repo/releases/download/v1.0.12/KajaPOS-Admin.apk' },
+    ],
+  });
+  assert.ok(gh);
+  assert.equal(gh?.versionName, '1.0.12');
+  assert.equal(gh?.versionCode, 10012);
+  assert.equal(hasApkUpdateAvailable(1, gh), true);
+  assert.equal(hasApkUpdateAvailable(10012, gh), false);
+
+  const customFirestore = {
+    versionCode: 10020,
+    versionName: '1.0.20',
+    notes: 'Versión manual publicada desde Admin',
+    tiendaApkUrl: 'https://cdn.example.com/KajaPOS-Tienda-1020.apk',
+    updatedAt: '2026-12-28T19:00:00.000Z',
+    source: 'firestore' as const,
+  };
+  const chosen = pickNewerApkRelease(gh, customFirestore);
+  assert.equal(chosen?.versionCode, 10020);
+  assert.equal(
+    resolveApkDownloadUrlForRole('tienda', chosen),
+    'https://cdn.example.com/KajaPOS-Tienda-1020.apk'
+  );
+  assert.equal(
+    resolveApkDownloadUrlForRole('vendedor', chosen),
+    'https://github.com/willalvarezwa01-a11y/KajaPOS/releases/latest/download/KajaPOS-Vendedor.apk'
+  );
+});
+
 
 
 

@@ -8,6 +8,7 @@ import {
   Package,
   Palette,
   Receipt,
+  RefreshCw,
   ShoppingCart,
   Store,
   Users,
@@ -110,6 +111,8 @@ import { UsersView } from './components/UsersView';
 import { GatewayView } from './components/GatewayView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { ShareCatalogModal } from './components/ShareCatalogModal';
+import { AppUpdateModal } from './components/AppUpdateModal';
+import { useAppUpdater } from './hooks/useAppUpdater';
 
 const STORAGE_KEY_TENANTS = 'kajapos_tenants_v2';
 const STORAGE_KEY_DBS = 'kajapos_dbs_v2';
@@ -291,6 +294,9 @@ function KajaPOSApp() {
   const [notifPermission, setNotifPermission] = useState(() =>
     getBrowserNotificationPermission()
   );
+  const [notifBannerDismissed, setNotifBannerDismissed] = useState(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const appUpdater = useAppUpdater('vendedor');
   const [toast, setToast] = useState<string | null>(null);
   const [toastAction, setToastAction] = useState<{ label: string; onClick: () => void } | null>(
     null
@@ -1628,6 +1634,21 @@ function KajaPOSApp() {
           </button>
           <button
             type="button"
+            onClick={() => setUpdateModalOpen(true)}
+            className={`flex w-full items-center justify-center gap-2 border px-3 py-2 text-xs font-semibold ${brandCorner.control} ${
+              sidebarDark
+                ? 'border-[#334155] text-[#E2E8F0] hover:bg-white/10'
+                : 'border-[#D0D5DD] bg-white text-[#344054] hover:bg-[#F9FAFB]'
+            }`}
+          >
+            <RefreshCw className="h-3.5 w-3.5 text-[var(--brand-primary)]" />
+            <span>Actualizar app / APK</span>
+            {(appUpdater.hasApkUpdate || appUpdater.hasSwUpdate) && (
+              <span className="h-2 w-2 rounded-full bg-[#EA580C]" />
+            )}
+          </button>
+          <button
+            type="button"
             onClick={handleLogout}
             className={`flex w-full items-center justify-center gap-2 border px-3 py-2 text-xs font-semibold ${brandCorner.control} ${
               sidebarDark
@@ -1642,7 +1663,7 @@ function KajaPOSApp() {
       </aside>
 
       {/* Main area */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-h-screen pb-16 lg:pb-0">
+      <div className="flex-1 lg:pl-64 flex flex-col min-h-screen pb-[calc(4rem+env(safe-area-inset-bottom))] lg:pb-0">
         <header
           style={
             headerBrand
@@ -1748,21 +1769,59 @@ function KajaPOSApp() {
                     </button>
                   </div>
 
-                  {notifPermission === 'default' && (
+                  {notifPermission === 'default' ? (
                     <div className="flex items-center justify-between gap-2 border-b border-[#E4E7EC] bg-[#F8FAFC] px-4 py-2 text-[11px]">
-                      <span className="text-[#475467]">Recibir avisos del navegador</span>
+                      <span className="text-[#475467]">Recibir avisos en celular o PC</span>
                       <button
                         type="button"
                         onClick={async () => {
                           const perm = await requestBrowserNotificationPermission();
                           setNotifPermission(perm);
+                          if (perm === 'granted') {
+                            playSoftNotificationChime();
+                            sendBrowserNotification(
+                              'Notificaciones activas en KajaPOS',
+                              'Cuando entre un pedido web te avisaremos al instante.',
+                              {
+                                tag: 'kajapos-vendor-ready',
+                                url: resolveNotificationDeepLink('vendedor'),
+                                icon: '/pwa-192x192.png',
+                              }
+                            );
+                          }
                         }}
                         className="font-semibold text-[var(--brand-primary)] hover:underline shrink-0"
                       >
                         Activar alertas
                       </button>
                     </div>
-                  )}
+                  ) : notifPermission === 'granted' ? (
+                    <div className="flex items-center justify-between gap-2 border-b border-[#E4E7EC] bg-[#F0FDFA] px-4 py-2 text-[11px]">
+                      <span className="text-[#0F766E] font-medium">Alertas del sistema activas</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playSoftNotificationChime();
+                          sendBrowserNotification(
+                            'Prueba de notificación · KajaPOS',
+                            'Así recibirás cada nuevo pedido web en tu celular.',
+                            {
+                              tag: `kajapos-test-${Date.now()}`,
+                              url: resolveNotificationDeepLink('vendedor'),
+                              icon: '/pwa-192x192.png',
+                            }
+                          );
+                        }}
+                        className="font-semibold text-[#0F766E] hover:underline shrink-0"
+                      >
+                        Probar aviso
+                      </button>
+                    </div>
+                  ) : notifPermission === 'denied' ? (
+                    <div className="border-b border-[#E4E7EC] bg-[#FEF2F2] px-4 py-2 text-[11px] text-[#B91C1C]">
+                      Notificaciones bloqueadas en Chrome. Actívalas desde el candado de la barra de direcciones.
+                    </div>
+                  ) : null}
 
                   <div className="max-h-72 overflow-y-auto divide-y divide-[#F2F4F7]">
                     {pendingOrders.length === 0 ? (
@@ -1830,7 +1889,78 @@ function KajaPOSApp() {
           </div>
         </header>
 
-        <main className="flex-1 mx-auto w-full max-w-7xl px-4 sm:px-6 py-6">
+        <main className="flex-1 mx-auto w-full max-w-7xl px-4 sm:px-6 py-6 space-y-4">
+          {notifPermission === 'default' && !notifBannerDismissed && licenseEval.usable && activeTenant && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#CCFBF1] bg-[#F0FDFA] px-4 py-2.5 text-xs text-[#134E4A]">
+              <div className="flex items-center gap-2 min-w-0">
+                <Bell className="h-4 w-4 text-[#0F766E] shrink-0" />
+                <span className="font-medium">
+                  Activa notificaciones reales para enterarte al instante cuando te hagan un pedido web.
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const perm = await requestBrowserNotificationPermission();
+                    setNotifPermission(perm);
+                    if (perm === 'granted') {
+                      playSoftNotificationChime();
+                      sendBrowserNotification(
+                        'Notificaciones activas en KajaPOS',
+                        'Cuando entre un pedido web recibirás alerta real en tu celular.',
+                        {
+                          tag: 'kajapos-vendor-ready',
+                          url: resolveNotificationDeepLink('vendedor'),
+                          icon: '/pwa-192x192.png',
+                        }
+                      );
+                    }
+                  }}
+                  className="rounded-lg bg-[#0F766E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0D645E]"
+                >
+                  Activar alertas
+                </button>
+                <button
+                  type="button"
+                  aria-label="Ocultar aviso de notificaciones"
+                  onClick={() => setNotifBannerDismissed(true)}
+                  className="rounded-md p-1 text-[#0F766E]/70 hover:bg-[#CCFBF1]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+          {appUpdater.showBanner && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-4 py-2.5 text-xs text-[#92400E]">
+              <div className="flex items-center gap-2 min-w-0">
+                <RefreshCw className="h-4 w-4 text-[#D97706] shrink-0" />
+                <span className="font-medium">
+                  {appUpdater.hasApkUpdate
+                    ? `Nueva versión APK v${appUpdater.remoteRelease?.versionName || ''} disponible para KajaPOS.`
+                    : 'Hay una mejora lista para aplicar en la app.'}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setUpdateModalOpen(true)}
+                  className="rounded-lg bg-[#D97706] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#B45309]"
+                >
+                  Actualizar app
+                </button>
+                <button
+                  type="button"
+                  aria-label="Ocultar aviso de actualización"
+                  onClick={appUpdater.dismissBanner}
+                  className="rounded-md p-1 text-[#92400E]/70 hover:bg-[#FEF3C7]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
           {!licenseEval.usable && activeTenant ? (
             <LicenseLockScreen
               tenant={activeTenant}
@@ -2040,6 +2170,20 @@ function KajaPOSApp() {
                 type="button"
                 onClick={() => {
                   setMobileMenuOpen(false);
+                  setUpdateModalOpen(true);
+                }}
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-xs font-semibold text-[#344054]"
+              >
+                <RefreshCw className="h-3.5 w-3.5 text-[var(--brand-primary)]" />
+                <span>Actualizar app / APK</span>
+                {(appUpdater.hasApkUpdate || appUpdater.hasSwUpdate) && (
+                  <span className="h-2 w-2 rounded-full bg-[#EA580C]" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
                   handleLogout();
                 }}
                 className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#D0D5DD] px-3 py-2 text-xs font-semibold text-[#344054]"
@@ -2058,10 +2202,10 @@ function KajaPOSApp() {
         </div>
       )}
 
-      {/* Mobile bottom navigation bar (compact, <= 56px) */}
+      {/* Mobile bottom navigation bar with safe-area padding */}
       <nav
         aria-label="Navegación móvil"
-        className="fixed bottom-0 inset-x-0 z-30 flex h-14 items-center justify-around border-t border-[#E4E7EC] bg-white px-1 lg:hidden"
+        className="fixed bottom-0 inset-x-0 z-30 flex min-h-14 pb-[env(safe-area-inset-bottom)] items-center justify-around border-t border-[#E4E7EC] bg-white/95 backdrop-blur-sm px-1 lg:hidden"
       >
         {(
           [
@@ -2098,6 +2242,26 @@ function KajaPOSApp() {
           onClose={() => setShareCatalogOpen(false)}
         />
       )}
+
+      <AppUpdateModal
+        open={updateModalOpen}
+        onClose={() => setUpdateModalOpen(false)}
+        role="vendedor"
+        appLabel="KajaPOS Negocio"
+        accentColor={activeBranding.primaryColor}
+        installedVersionCode={appUpdater.installedVersionCode}
+        installedVersionName={appUpdater.installedVersionName}
+        remoteRelease={appUpdater.remoteRelease}
+        hasApkUpdate={appUpdater.hasApkUpdate}
+        hasSwUpdate={appUpdater.hasSwUpdate}
+        checking={appUpdater.checking}
+        applyingWebUpdate={appUpdater.applyingWebUpdate}
+        lastCheckedAt={appUpdater.lastCheckedAt}
+        apkDownloadUrl={appUpdater.apkDownloadUrl}
+        onCheckNow={appUpdater.checkNow}
+        onApplyWebUpdate={appUpdater.applyWebUpdate}
+        onMarkInstalled={appUpdater.markInstalledVersion}
+      />
 
       {toast && (
         <div

@@ -420,4 +420,14 @@ export interface StoreOrderTracking {
   updatedAt?: string;
 }
 
-
+export interface AppReleaseManifest {
+  versionCode: number;
+  versionName: string;
+  notes: string;
+  vendedorApkUrl?: string;
+  tiendaApkUrl?: string;
+  adminApkUrl?: string;
+  publishedBy?: string;
+  updatedAt: string;
+  source?: 'firestore' | 'github' | 'local';
+}
