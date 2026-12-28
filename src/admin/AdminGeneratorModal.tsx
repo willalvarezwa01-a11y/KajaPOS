@@ -6,10 +6,14 @@ import {
   formatCurrency,
   formatLicenseDeliveryWhatsApp,
   generateLicenseKey,
+  getTenantClientUsername,
+  normalizeUsername,
+  suggestClientUsername,
 } from '../utils/posMath';
 
 export interface GenerateLicensePayload {
   businessName: string;
+  clientUsername: string;
   ownerEmail: string;
   plan: LicensePlan;
   currency: CurrencyCode;
@@ -35,6 +39,7 @@ export const AdminGeneratorModal: React.FC<AdminGeneratorModalProps> = ({
 }) => {
   const [form, setForm] = useState({
     businessName: '',
+    clientUsername: '',
     ownerEmail: '',
     clientPhone: '',
     plan: 'mensual' as LicensePlan,
@@ -45,6 +50,7 @@ export const AdminGeneratorModal: React.FC<AdminGeneratorModalProps> = ({
     quantity: '1',
     notes: '',
   });
+  const [usernameTouched, setUsernameTouched] = useState(false);
   const [previewKey, setPreviewKey] = useState(() => generateLicenseKey());
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<Tenant[] | null>(null);
@@ -67,12 +73,18 @@ export const AdminGeneratorModal: React.FC<AdminGeneratorModalProps> = ({
       setError('Escribe el nombre del negocio o prefijo del lote.');
       return;
     }
+    const cleanUser = normalizeUsername(form.clientUsername || suggestClientUsername(form.businessName));
+    if (cleanUser.length < 3) {
+      setError('El usuario de acceso debe tener al menos 3 caracteres (letras, números, punto o guion).');
+      return;
+    }
     if (!form.ownerEmail.includes('@')) {
       setError('Ingresa un correo electrónico válido para el titular.');
       return;
     }
     const result = onGenerate({
       businessName: form.businessName.trim(),
+      clientUsername: cleanUser,
       ownerEmail: form.ownerEmail.trim().toLowerCase(),
       plan: form.plan,
       currency: form.currency,
@@ -95,17 +107,22 @@ export const AdminGeneratorModal: React.FC<AdminGeneratorModalProps> = ({
   };
 
   if (created) {
-    const allKeysText = created.map((t) => `${t.businessName}: ${t.licenseKey}`).join('\n');
+    const allKeysText = created
+      .map((t) => `${t.businessName} | Usuario: ${getTenantClientUsername(t)} | Clave: ${t.licenseKey}`)
+      .join('\n');
     const first = created[0];
     const waText =
       created.length === 1
         ? formatLicenseDeliveryWhatsApp(first, posUrl)
         : [
-            '*Licencias KajaPOS generadas*',
+            '*Accesos KajaPOS generados*',
             `Titular: ${first.ownerEmail}`,
             `Total: ${created.length} licencias`,
             '',
-            ...created.map((t) => `• ${t.businessName}: *${t.licenseKey}*`),
+            ...created.map(
+              (t) =>
+                `• ${t.businessName}: Usuario *@${getTenantClientUsername(t)}* · Clave *${t.licenseKey}*`
+            ),
             '',
             `Acceso POS: ${posUrl}`,
           ].join('\n');
@@ -146,6 +163,9 @@ export const AdminGeneratorModal: React.FC<AdminGeneratorModalProps> = ({
                 <div key={t.id} className="flex items-center justify-between gap-3 px-4 py-3">
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-[#111827] truncate">{t.businessName}</p>
+                    <p className="text-xs font-mono text-[#344054]">
+                      Usuario: <span className="font-semibold text-[#111827]">@{getTenantClientUsername(t)}</span>
+                    </p>
                     <p className="text-xs font-mono font-semibold text-[#0F766E]">{t.licenseKey}</p>
                     <p className="text-[11px] text-[#667085]">
                       {t.plan} · {t.maxUsers} usuarios · {formatCurrency(t.monthlyFee, t.currency)}
@@ -153,7 +173,7 @@ export const AdminGeneratorModal: React.FC<AdminGeneratorModalProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => copyText(t.id, t.licenseKey)}
+                    onClick={() => copyText(t.id, `Usuario: ${getTenantClientUsername(t)}\nClave: ${t.licenseKey}`)}
                     className="inline-flex items-center gap-1 rounded-lg border border-[#D0D5DD] px-2.5 py-1.5 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB] shrink-0"
                   >
                     {copiedId === t.id ? (
@@ -273,10 +293,48 @@ export const AdminGeneratorModal: React.FC<AdminGeneratorModalProps> = ({
                 type="text"
                 required
                 value={form.businessName}
-                onChange={(e) => setForm({ ...form, businessName: e.target.value })}
+                onChange={(e) => {
+                  const nextBiz = e.target.value;
+                  setForm((prev) => ({
+                    ...prev,
+                    businessName: nextBiz,
+                    clientUsername: usernameTouched ? prev.clientUsername : suggestClientUsername(nextBiz),
+                  }));
+                }}
                 placeholder="Ej. Farmacia San Lucas"
                 className="mt-1 w-full rounded-lg border border-[#D0D5DD] px-3 py-2 text-sm focus:border-[#0F766E] focus:outline-none"
               />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label htmlFor="gen-user" className="block text-xs font-medium text-[#344054]">
+                Usuario Admin del negocio (pedirá la clave al entrar)
+              </label>
+              <div className="relative mt-1">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-mono text-[#667085]">
+                  @
+                </span>
+                <input
+                  id="gen-user"
+                  type="text"
+                  required
+                  maxLength={32}
+                  value={form.clientUsername}
+                  onChange={(e) => {
+                    setUsernameTouched(true);
+                    setForm({ ...form, clientUsername: normalizeUsername(e.target.value) });
+                  }}
+                  placeholder="farmaciasanlucas"
+                  className="w-full rounded-lg border border-[#D0D5DD] pl-7 pr-3 py-2 font-mono text-sm focus:border-[#0F766E] focus:outline-none"
+                />
+              </div>
+              <p className="mt-1 text-[11px] text-[#667085]">
+                Este usuario será el <strong>Administrador</strong> y podrá crear hasta{' '}
+                <strong>{Math.max(0, (Math.floor(Number(form.maxUsers) || 5)) - 1)} cajeros</strong>{' '}
+                dentro de su caja.
+                {qty > 1 &&
+                  ` En lotes se numera automáticamente (ej. ${form.clientUsername || 'cliente'}1, ${form.clientUsername || 'cliente'}2).`}
+              </p>
             </div>
 
             <div>
@@ -375,7 +433,7 @@ export const AdminGeneratorModal: React.FC<AdminGeneratorModalProps> = ({
 
             <div>
               <label htmlFor="gen-users" className="block text-xs font-medium text-[#344054]">
-                Límite de usuarios
+                Límite total (admin + cajeros)
               </label>
               <input
                 id="gen-users"
@@ -386,6 +444,9 @@ export const AdminGeneratorModal: React.FC<AdminGeneratorModalProps> = ({
                 onChange={(e) => setForm({ ...form, maxUsers: e.target.value })}
                 className="mt-1 w-full rounded-lg border border-[#D0D5DD] px-3 py-2 font-mono text-sm focus:border-[#0F766E] focus:outline-none"
               />
+              <p className="mt-1 text-[11px] text-[#667085]">
+                1 admin + {Math.max(0, Math.floor(Number(form.maxUsers) || 5) - 1)} cajeros
+              </p>
             </div>
 
             <div>

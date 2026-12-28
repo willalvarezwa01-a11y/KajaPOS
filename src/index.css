@@ -9,6 +9,15 @@
 }
 
 @layer base {
+  :root {
+    --brand-primary: #0F766E;
+    --brand-primary-hover: #0D645E;
+    --brand-primary-text: #FFFFFF;
+    --brand-accent: #0D9488;
+    --brand-soft: #F0FDFA;
+    --brand-soft-border: #99F6E4;
+  }
+
   html {
     font-family: var(--font-sans);
     background-color: #F6F7F9;

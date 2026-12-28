@@ -1,0 +1,33 @@
+{
+  "id": "/admin.html",
+  "name": "KajaPOS Admin — Control de Licencias",
+  "short_name": "Kaja Admin",
+  "description": "Consola privada para generar, renovar, suspender y monitorear licencias web de KajaPOS.",
+  "theme_color": "#0F172A",
+  "background_color": "#0F172A",
+  "display": "standalone",
+  "orientation": "any",
+  "start_url": "/admin.html",
+  "scope": "/admin.html",
+  "lang": "es",
+  "icons": [
+    {
+      "src": "/admin-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/admin-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/admin-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

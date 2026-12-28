@@ -1,7 +1,7 @@
 import React from 'react';
-import { KeyRound, Lock, ShieldAlert } from 'lucide-react';
+import { Lock, ShieldAlert, Store } from 'lucide-react';
 import type { LicenseEvaluation, Tenant } from '../types/pos';
-import { formatShortDate } from '../utils/posMath';
+import { formatShortDate, getTenantClientUsername } from '../utils/posMath';
 
 interface LicenseLockScreenProps {
   tenant: Tenant;
@@ -26,23 +26,25 @@ export const LicenseLockScreen: React.FC<LicenseLockScreenProps> = ({
         </div>
 
         <p className="mt-5 text-xs font-semibold text-[#B91C1C]">
-          {isSuspended ? 'Licencia cerrada' : 'Licencia vencida'}
+          {isSuspended ? 'Cuenta pausada temporalmente' : 'Periodo de servicio finalizado'}
         </p>
         <h2 className="mt-1.5 text-2xl font-bold text-[#111827] font-display">
-          Acceso bloqueado para {tenant.businessName}
+          Acceso restringido para {tenant.businessName}
         </h2>
         <p className="mt-3 text-sm text-[#475467] leading-relaxed">
           {isSuspended
-            ? 'Tu administrador cerró temporalmente esta licencia web. Ninguna caja puede registrar ventas ni cobros hasta que se reactive.'
-            : `La licencia venció el ${formatShortDate(tenant.expiresAt)}. Comunícate con tu administrador para renovar tu periodo y desbloquear el punto de venta.`}
+            ? 'Este punto de venta se encuentra pausado temporalmente. Comunícate con soporte para reactivar tus cajas y cobros.'
+            : `El periodo activo finalizó el ${formatShortDate(tenant.expiresAt)}. Comunícate con soporte para renovarlo y continuar operando.`}
         </p>
 
         <div className="mt-6 flex flex-col sm:flex-row items-center justify-between gap-2 rounded-lg border border-[#E4E7EC] bg-[#F9FAFB] px-4 py-3 text-xs">
           <span className="inline-flex items-center gap-1.5 text-[#667085]">
-            <KeyRound className="h-3.5 w-3.5" />
-            Clave para reportar renovación
+            <Store className="h-3.5 w-3.5" />
+            Sucursal / Usuario
           </span>
-          <span className="font-mono font-semibold text-[#111827]">{tenant.licenseKey}</span>
+          <span className="font-mono font-semibold text-[#111827]">
+            @{getTenantClientUsername(tenant)}
+          </span>
         </div>
 
         {canSwitchTenant && (

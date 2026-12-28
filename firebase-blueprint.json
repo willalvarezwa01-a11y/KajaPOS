@@ -6,6 +6,7 @@
       "type": "object",
       "properties": {
         "businessName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "clientUsername": { "type": "string", "maxLength": 40 },
         "licenseKey": { "type": "string", "pattern": "^KJ-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$", "maxLength": 17 },
         "status": { "type": "string", "enum": ["active", "suspended", "expired"] },
         "plan": { "type": "string", "enum": ["mensual", "anual", "vitalicio"] },
@@ -29,12 +30,15 @@
         "uid": { "type": "string", "maxLength": 128 },
         "email": { "type": "string", "maxLength": 120 },
         "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "username": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "passwordHash": { "type": "string", "maxLength": 128 },
+        "passwordSalt": { "type": "string", "maxLength": 64 },
         "role": { "type": "string", "enum": ["owner", "manager", "cashier"] },
         "active": { "type": "boolean" },
         "pin": { "type": "string", "maxLength": 6 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["email", "name", "role", "active", "createdAt"]
+      "required": ["name", "role", "active", "createdAt"]
     },
     "Product": {
       "title": "Product",
@@ -48,7 +52,18 @@
         "price": { "type": "number" },
         "stock": { "type": "number" },
         "minStock": { "type": "number" },
-        "imageUrl": { "type": "string", "maxLength": 300 },
+        "imageUrl": { "type": "string", "maxLength": 80000 },
+        "images": { "type": "array" },
+        "description": { "type": "string", "maxLength": 600 },
+        "taxMode": { "type": "string", "enum": ["excluded", "included", "exempt"] },
+        "taxRate": { "type": "number" },
+        "offerEnabled": { "type": "boolean" },
+        "offerPrice": { "type": "number" },
+        "offerLabel": { "type": "string", "maxLength": 40 },
+        "isKit": { "type": "boolean" },
+        "kitItems": { "type": "array" },
+        "isBackorder": { "type": "boolean" },
+        "leadTime": { "type": "string", "maxLength": 60 },
         "active": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -63,6 +78,8 @@
         "name": { "type": "string", "minLength": 2, "maxLength": 100 },
         "phone": { "type": "string", "maxLength": 30 },
         "email": { "type": "string", "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 240 },
+        "accountId": { "type": "string", "maxLength": 128 },
         "creditLimit": { "type": "number" },
         "usedCredit": { "type": "number" },
         "notes": { "type": "string", "maxLength": 300 },
@@ -76,6 +93,7 @@
       "type": "object",
       "properties": {
         "folio": { "type": "string", "maxLength": 32 },
+        "pendingOrderId": { "type": "string", "maxLength": 128 },
         "customerId": { "type": "string", "maxLength": 128 },
         "customerName": { "type": "string", "maxLength": 100 },
         "customerPhone": { "type": "string", "maxLength": 30 },
@@ -89,6 +107,13 @@
         "status": { "type": "string", "enum": ["completada", "credito_activo", "cancelada"] },
         "itemCount": { "type": "number" },
         "itemsSummary": { "type": "string", "maxLength": 500 },
+        "fulfillmentType": { "type": "string", "enum": ["inmediata", "pedido"] },
+        "shippingStatus": { "type": "string", "enum": ["por_pedir", "solicitado", "en_transito", "listo", "entregado", "cancelado"] },
+        "shippingCarrier": { "type": "string", "maxLength": 60 },
+        "trackingNumber": { "type": "string", "maxLength": 80 },
+        "estimatedDelivery": { "type": "string", "maxLength": 40 },
+        "shippingNotes": { "type": "string", "maxLength": 240 },
+        "shippingUpdatedAt": { "type": "string", "maxLength": 40 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["folio", "customerName", "cashierName", "cashierUid", "subtotal", "discount", "tax", "total", "paymentMethod", "status", "itemCount", "createdAt"]
@@ -152,6 +177,7 @@
         "taxEnabled": { "type": "boolean" },
         "taxRate": { "type": "number" },
         "ticket": { "type": "object" },
+        "branding": { "type": "object" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["enableCash", "enableCardTerminal", "enableStripe", "enableMercadoPago", "enableTransfer", "taxEnabled", "taxRate", "updatedAt"]
@@ -177,11 +203,132 @@
         "whatsappCountryCode": { "type": "string", "maxLength": 5 },
         "currency": { "type": "string", "enum": ["MXN", "USD", "COP", "ARS", "EUR"] },
         "mercadoPagoLink": { "type": "string", "maxLength": 240 },
+        "enableTransfer": { "type": "boolean" },
+        "transferBank": { "type": "string", "maxLength": 60 },
+        "transferAccount": { "type": "string", "maxLength": 40 },
+        "transferBeneficiary": { "type": "string", "maxLength": 100 },
+        "logoUrl": { "type": "string", "maxLength": 80000 },
+        "primaryColor": { "type": "string", "maxLength": 16 },
+        "accentColor": { "type": "string", "maxLength": 16 },
+        "headerStyle": { "type": "string", "enum": ["light", "dark", "brand"] },
+        "cornerStyle": { "type": "string", "enum": ["sharp", "medium", "soft"] },
+        "socialInstagram": { "type": "string", "maxLength": 120 },
+        "socialFacebook": { "type": "string", "maxLength": 160 },
         "enabled": { "type": "boolean" },
         "products": { "type": "array" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["businessName", "tagline", "contactPhone", "whatsappCountryCode", "currency", "enabled", "products", "updatedAt"]
+    },
+    "CashClosure": {
+      "title": "CashClosure",
+      "description": "Corte de caja registrado por un subusuario autenticado.",
+      "type": "object",
+      "properties": {
+        "folio": { "type": "string", "maxLength": 32 },
+        "closedByMemberId": { "type": "string", "maxLength": 128 },
+        "closedByName": { "type": "string", "maxLength": 80 },
+        "closedByUsername": { "type": "string", "maxLength": 40 },
+        "openedAt": { "type": "string", "maxLength": 40 },
+        "closedAt": { "type": "string", "format": "date-time" },
+        "openingFloat": { "type": "number" },
+        "salesCount": { "type": "number" },
+        "cashSales": { "type": "number" },
+        "cardSales": { "type": "number" },
+        "transferSales": { "type": "number" },
+        "creditSales": { "type": "number" },
+        "totalSales": { "type": "number" },
+        "expectedCash": { "type": "number" },
+        "countedCash": { "type": "number" },
+        "difference": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 300 }
+      },
+      "required": ["folio", "closedByMemberId", "closedByName", "closedByUsername", "openedAt", "closedAt", "openingFloat", "salesCount", "cashSales", "cardSales", "transferSales", "creditSales", "totalSales", "expectedCash", "countedCash", "difference"]
+    },
+    "PendingOrder": {
+      "title": "PendingOrder",
+      "description": "Pedido enviado por un cliente desde el enlace de tienda para cobrarlo directamente en caja.",
+      "type": "object",
+      "properties": {
+        "folio": { "type": "string", "maxLength": 20 },
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "customerAccountId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 80 },
+        "customerPhone": { "type": "string", "maxLength": 30 },
+        "customerEmail": { "type": "string", "maxLength": 120 },
+        "deliveryMethod": { "type": "string", "enum": ["tienda", "domicilio"] },
+        "shippingAddress": { "type": "string", "maxLength": 240 },
+        "paymentPreference": { "type": "string", "enum": ["caja", "mercadopago", "transferencia"] },
+        "transferReceiptUrl": { "type": "string", "maxLength": 80000 },
+        "note": { "type": "string", "maxLength": 240 },
+        "items": { "type": "array" },
+        "itemCount": { "type": "number" },
+        "estimatedTotal": { "type": "number" },
+        "currency": { "type": "string", "enum": ["MXN", "USD", "COP", "ARS", "EUR"] },
+        "status": { "type": "string", "enum": ["pending", "loaded", "paid", "cancelled"] },
+        "shippingStatus": { "type": "string", "enum": ["por_pedir", "solicitado", "en_transito", "listo", "entregado", "cancelado"] },
+        "shippingCarrier": { "type": "string", "maxLength": 60 },
+        "trackingNumber": { "type": "string", "maxLength": 80 },
+        "estimatedDelivery": { "type": "string", "maxLength": 40 },
+        "saleFolio": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["folio", "tenantId", "customerName", "items", "itemCount", "estimatedTotal", "currency", "status", "createdAt"]
+    },
+    "StoreCustomerIndex": {
+      "title": "StoreCustomerIndex",
+      "description": "Índice mínimo sin datos personales para validar existencia y sal de acceso de cliente de tienda.",
+      "type": "object",
+      "properties": {
+        "exists": { "type": "boolean" },
+        "passwordSalt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["exists", "passwordSalt", "createdAt"]
+    },
+    "StoreCustomerAccount": {
+      "title": "StoreCustomerAccount",
+      "description": "Cuenta de cliente registrado en la tienda en línea con bóveda protegida por credencial.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "phoneHash": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "email": { "type": "string", "maxLength": 120 },
+        "shippingAddress": { "type": "string", "maxLength": 240 },
+        "favorites": { "type": "array" },
+        "orderIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "phoneHash", "name", "phone", "createdAt", "updatedAt"]
+    },
+    "StoreOrderTracking": {
+      "title": "StoreOrderTracking",
+      "description": "Estado público anonimizado para rastreo de compras del cliente sin exponer PII.",
+      "type": "object",
+      "properties": {
+        "folio": { "type": "string", "maxLength": 20 },
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "itemCount": { "type": "number" },
+        "estimatedTotal": { "type": "number" },
+        "currency": { "type": "string", "enum": ["MXN", "USD", "COP", "ARS", "EUR"] },
+        "deliveryMethod": { "type": "string", "enum": ["tienda", "domicilio"] },
+        "status": { "type": "string", "enum": ["pending", "loaded", "paid", "cancelled"] },
+        "shippingStatus": { "type": "string", "enum": ["por_pedir", "solicitado", "en_transito", "listo", "entregado", "cancelado"] },
+        "shippingCarrier": { "type": "string", "maxLength": 60 },
+        "trackingNumber": { "type": "string", "maxLength": 80 },
+        "estimatedDelivery": { "type": "string", "maxLength": 40 },
+        "saleFolio": { "type": "string", "maxLength": 32 },
+        "itemsSummary": { "type": "string", "maxLength": 300 },
+        "hasTransferReceipt": { "type": "boolean" },
+        "statusHistory": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["folio", "tenantId", "itemCount", "estimatedTotal", "currency", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -221,9 +368,29 @@
       "schema": { "$ref": "#/entities/PaymentSettings" },
       "description": "Configuración de pasarela de pagos e impuestos por negocio."
     },
+    "/tenants/{tenantId}/cashClosures/{closureId}": {
+      "schema": { "$ref": "#/entities/CashClosure" },
+      "description": "Cortes de caja cerrados con subusuario y contraseña únicos."
+    },
     "/publicCatalogs/{tenantId}": {
       "schema": { "$ref": "#/entities/PublicCatalog" },
       "description": "Catálogo público de solo lectura compartible por WhatsApp y Facebook."
+    },
+    "/publicCatalogs/{tenantId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/PendingOrder" },
+      "description": "Pedidos de clientes enviados desde el enlace de tienda hacia la caja."
+    },
+    "/publicCatalogs/{tenantId}/customerIndex/{phoneHash}": {
+      "schema": { "$ref": "#/entities/StoreCustomerIndex" },
+      "description": "Índice criptográfico sin PII para registro y acceso de clientes de tienda."
+    },
+    "/publicCatalogs/{tenantId}/customerAccounts/{accountId}": {
+      "schema": { "$ref": "#/entities/StoreCustomerAccount" },
+      "description": "Perfiles y favoritos de clientes registrados en la tienda."
+    },
+    "/publicCatalogs/{tenantId}/orderTracking/{orderId}": {
+      "schema": { "$ref": "#/entities/StoreOrderTracking" },
+      "description": "Seguimiento sin PII del estado de cobro y envío para el historial Mis compras."
     }
   }
 }

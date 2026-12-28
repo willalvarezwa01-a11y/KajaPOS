@@ -1,0 +1,33 @@
+{
+  "id": "/catalogo.html",
+  "name": "KajaPOS Tienda — Catálogo y Pedidos",
+  "short_name": "Tienda Kaja",
+  "description": "Explora tiendas, aprovecha ofertas, realiza pedidos en línea y recibe notificaciones reales de tu envío.",
+  "theme_color": "#EA580C",
+  "background_color": "#F6F7F9",
+  "display": "standalone",
+  "orientation": "portrait",
+  "start_url": "/catalogo.html",
+  "scope": "/catalogo.html",
+  "lang": "es",
+  "icons": [
+    {
+      "src": "/tienda-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/tienda-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/tienda-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

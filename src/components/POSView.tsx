@@ -1,9 +1,14 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Banknote,
+  Bell,
   Building2,
   Check,
   CreditCard,
+  ImagePlus,
+  KeyRound,
+  Lock,
+  LogOut,
   MessageCircle,
   Minus,
   Plus,
@@ -11,7 +16,9 @@ import {
   Search,
   Share2,
   ShoppingCart,
+  Tag,
   Trash2,
+  Truck,
   Wallet,
   X,
 } from 'lucide-react';
@@ -20,10 +27,15 @@ import type {
   CreditFrequency,
   CurrencyCode,
   Customer,
+  FulfillmentType,
   PaymentMethodSale,
   PaymentSettings,
+  PendingOrder,
+  PendingOrderStatus,
   Product,
   Sale,
+  ShippingStatus,
+  TenantMember,
 } from '../types/pos';
 import {
   buildCreditSchedule,
@@ -31,8 +43,18 @@ import {
   calculateCartTotals,
   calculateCashChange,
   formatCurrency,
+  formatKitSummary,
+  formatProductTaxBadge,
   formatSaleTicketWhatsApp,
+  getEffectiveProductStock,
+  getEffectiveUnitPrice,
+  getOfferDiscountPercent,
+  hashSubUserPassword,
+  isProductOfferActive,
+  normalizeCustomerPhone,
+  normalizeUsername,
   resolveTicketConfig,
+  SHIPPING_STATUS_OPTIONS,
   validateCardInput,
 } from '../utils/posMath';
 import { TicketPreview } from './TicketPreview';
@@ -42,8 +64,17 @@ interface POSViewProps {
   currency: CurrencyCode;
   products: Product[];
   customers: Customer[];
+  members: TenantMember[];
   settings: PaymentSettings;
   cashierName: string;
+  activeCashier: TenantMember | null;
+  isDemoMode?: boolean;
+  pendingOrders?: PendingOrder[];
+  openOrdersSignal?: number;
+  onUpdatePendingOrderStatus?: (orderId: string, status: PendingOrderStatus) => void;
+  onOpenShareCatalog?: () => void;
+  onCashierSignIn: (member: TenantMember) => void;
+  onCashierSignOut: () => void;
   onCompleteSale: (payload: {
     items: CartItem[];
     discount: number;
@@ -54,6 +85,7 @@ interface POSViewProps {
     customerPhone?: string;
     amountPaid?: number;
     changeDue?: number;
+    pendingOrderId?: string;
     creditConfig?: {
       downPayment: number;
       installmentCount: number;
@@ -61,6 +93,12 @@ interface POSViewProps {
       interestRate: number;
     };
     gatewayRef?: string;
+    fulfillmentType?: FulfillmentType;
+    shippingStatus?: ShippingStatus;
+    shippingCarrier?: string;
+    trackingNumber?: string;
+    estimatedDelivery?: string;
+    shippingNotes?: string;
   }) => Sale | null;
 }
 
@@ -69,15 +107,33 @@ export const POSView: React.FC<POSViewProps> = ({
   currency,
   products,
   customers,
+  members,
   settings,
+  activeCashier,
+  isDemoMode = false,
+  pendingOrders = [],
+  openOrdersSignal = 0,
+  onUpdatePendingOrderStatus,
+  onOpenShareCatalog,
+  onCashierSignIn,
+  onCashierSignOut,
   onCompleteSale,
 }) => {
+  const [cashierUser, setCashierUser] = useState('');
+  const [cashierPass, setCashierPass] = useState('');
+  const [cashierError, setCashierError] = useState<string | null>(null);
+  const [cashierBusy, setCashierBusy] = useState(false);
+
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('Todos');
   const [cart, setCart] = useState<CartItem[]>([]);
   const [discount, setDiscount] = useState<string>('0');
   const [taxEnabled, setTaxEnabled] = useState<boolean>(settings.taxEnabled);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
+  const [ordersDrawerOpen, setOrdersDrawerOpen] = useState(false);
+  const [activePendingOrder, setActivePendingOrder] = useState<PendingOrder | null>(null);
+  const [loadedOrderNotice, setLoadedOrderNotice] = useState<string | null>(null);
+  const [previewReceiptOrder, setPreviewReceiptOrder] = useState<PendingOrder | null>(null);
 
   // Checkout state
   const [checkoutOpen, setCheckoutOpen] = useState(false);
@@ -92,9 +148,21 @@ export const POSView: React.FC<POSViewProps> = ({
   const [cardExpiry, setCardExpiry] = useState('');
   const [cardCvv, setCardCvv] = useState('');
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [fulfillmentType, setFulfillmentType] = useState<FulfillmentType>('inmediata');
+  const [shippingStatus, setShippingStatus] = useState<ShippingStatus>('por_pedir');
+  const [shippingCarrier, setShippingCarrier] = useState('');
+  const [trackingNumber, setTrackingNumber] = useState('');
+  const [estimatedDelivery, setEstimatedDelivery] = useState('');
+  const [shippingNotes, setShippingNotes] = useState('');
   const [receiptSale, setReceiptSale] = useState<Sale | null>(null);
   const [whatsappPhone, setWhatsappPhone] = useState('');
   const [copiedTicket, setCopiedTicket] = useState(false);
+
+  useEffect(() => {
+    if (openOrdersSignal > 0) {
+      setOrdersDrawerOpen(true);
+    }
+  }, [openOrdersSignal]);
 
   const categories = useMemo(() => {
     const unique = Array.from(new Set(products.filter((p) => p.active).map((p) => p.category)));
@@ -131,11 +199,12 @@ export const POSView: React.FC<POSViewProps> = ({
   );
 
   const addToCart = (product: Product) => {
-    if (product.stock <= 0) return;
+    const effStock = getEffectiveProductStock(product, products);
+    if (!product.isBackorder && effStock <= 0) return;
     setCart((prev) => {
       const existing = prev.find((i) => i.product.id === product.id);
       if (existing) {
-        if (existing.quantity >= product.stock) return prev;
+        if (!product.isBackorder && existing.quantity >= effStock) return prev;
         return prev.map((i) =>
           i.product.id === product.id ? { ...i, quantity: i.quantity + 1 } : i
         );
@@ -149,9 +218,10 @@ export const POSView: React.FC<POSViewProps> = ({
       prev
         .map((i) => {
           if (i.product.id !== productId) return i;
+          const effStock = getEffectiveProductStock(i.product, products);
           const nextQty = i.quantity + delta;
           if (nextQty <= 0) return null;
-          if (nextQty > i.product.stock) return i;
+          if (!i.product.isBackorder && nextQty > effStock) return i;
           return { ...i, quantity: nextQty };
         })
         .filter((item): item is CartItem => item !== null)
@@ -160,9 +230,17 @@ export const POSView: React.FC<POSViewProps> = ({
 
   const openCheckout = () => {
     if (cart.length === 0) return;
+    const hasBackorder = cart.some((i) => i.product.isBackorder);
+    const wantsShipping = hasBackorder || activePendingOrder?.deliveryMethod === 'domicilio';
     setCheckoutError(null);
     setCashTendered(String(Math.ceil(totals.total)));
     setDownPayment('0');
+    setFulfillmentType(wantsShipping ? 'pedido' : 'inmediata');
+    setShippingStatus(activePendingOrder?.deliveryMethod === 'domicilio' ? 'solicitado' : 'por_pedir');
+    setShippingCarrier('');
+    setTrackingNumber('');
+    setEstimatedDelivery('');
+    setShippingNotes(activePendingOrder?.shippingAddress || activePendingOrder?.note || '');
     setCheckoutOpen(true);
     setMobileCartOpen(false);
   };
@@ -227,6 +305,11 @@ export const POSView: React.FC<POSViewProps> = ({
       }
     }
 
+    if (!customerId && activePendingOrder) {
+      customerName = activePendingOrder.customerName;
+      customerPhone = activePendingOrder.customerPhone;
+    }
+
     const sale = onCompleteSale({
       items: cart,
       discount: totals.discount,
@@ -238,6 +321,19 @@ export const POSView: React.FC<POSViewProps> = ({
       amountPaid,
       changeDue,
       gatewayRef,
+      pendingOrderId: activePendingOrder?.id,
+      fulfillmentType,
+      shippingStatus: fulfillmentType === 'pedido' ? shippingStatus : undefined,
+      shippingCarrier:
+        fulfillmentType === 'pedido' && shippingCarrier.trim() ? shippingCarrier.trim() : undefined,
+      trackingNumber:
+        fulfillmentType === 'pedido' && trackingNumber.trim() ? trackingNumber.trim() : undefined,
+      estimatedDelivery:
+        fulfillmentType === 'pedido' && estimatedDelivery.trim()
+          ? estimatedDelivery.trim()
+          : undefined,
+      shippingNotes:
+        fulfillmentType === 'pedido' && shippingNotes.trim() ? shippingNotes.trim() : undefined,
       creditConfig:
         paymentMethod === 'credito'
           ? {
@@ -252,6 +348,8 @@ export const POSView: React.FC<POSViewProps> = ({
     if (sale) {
       setCart([]);
       setDiscount('0');
+      setActivePendingOrder(null);
+      setLoadedOrderNotice(null);
       setCardNumber('');
       setCardExpiry('');
       setCardCvv('');
@@ -259,6 +357,64 @@ export const POSView: React.FC<POSViewProps> = ({
       setWhatsappPhone(customerPhone || '');
       setReceiptSale(sale);
     }
+  };
+
+  const openOrders = useMemo(
+    () => pendingOrders.filter((o) => o.status === 'pending' || o.status === 'loaded'),
+    [pendingOrders]
+  );
+
+  const handleLoadPendingOrder = (order: PendingOrder) => {
+    const nextCart: CartItem[] = [];
+    const warnings: string[] = [];
+
+    for (const item of order.items) {
+      const liveProd = products.find((p) => p.id === item.productId && p.active);
+      if (!liveProd) {
+        warnings.push(`${item.name} ya no está disponible`);
+        continue;
+      }
+      const effStock = getEffectiveProductStock(liveProd, products);
+      if (!liveProd.isBackorder && effStock <= 0) {
+        warnings.push(`${liveProd.name} agotado`);
+        continue;
+      }
+      const clampedQty = liveProd.isBackorder ? item.quantity : Math.min(item.quantity, effStock);
+      if (!liveProd.isBackorder && clampedQty < item.quantity) {
+        warnings.push(`${liveProd.name} ajustado a ${clampedQty} disp.`);
+      }
+      nextCart.push({ product: liveProd, quantity: clampedQty });
+    }
+
+    if (nextCart.length === 0) {
+      setLoadedOrderNotice('Ninguno de los productos de este pedido tiene existencia disponible.');
+      return;
+    }
+
+    setCart(nextCart);
+    setDiscount('0');
+    setActivePendingOrder(order);
+    const normOrderPhone = normalizeCustomerPhone(order.customerPhone || '');
+    const matchedCustomer = customers.find(
+      (c) =>
+        (order.customerAccountId && c.accountId === order.customerAccountId) ||
+        (normOrderPhone && normalizeCustomerPhone(c.phone) === normOrderPhone)
+    );
+    setSelectedCustomerId(matchedCustomer ? matchedCustomer.id : '');
+    if (order.paymentPreference === 'transferencia' && settings.enableTransfer) {
+      setPaymentMethod('transferencia');
+    } else if (
+      order.paymentPreference === 'mercadopago' &&
+      (settings.enableMercadoPago || settings.enableStripe)
+    ) {
+      setPaymentMethod('pasarela');
+    } else {
+      setPaymentMethod('efectivo');
+    }
+    setLoadedOrderNotice(warnings.length > 0 ? warnings.join(' · ') : null);
+    onUpdatePendingOrderStatus?.(order.id, 'loaded');
+    setOrdersDrawerOpen(false);
+    setMobileCartOpen(true);
   };
 
   const ticketConfig = resolveTicketConfig(businessName, settings.ticket);
@@ -276,19 +432,62 @@ export const POSView: React.FC<POSViewProps> = ({
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between border-b border-[#E4E7EC] px-5 py-4">
         <div className="flex items-center gap-2">
-          <ShoppingCart className="h-4 w-4 text-[#0F766E]" />
+          <ShoppingCart className="h-4 w-4 text-[var(--brand-primary)]" />
           <h2 className="text-base font-semibold text-[#111827] font-display">Ticket actual</h2>
         </div>
         {cart.length > 0 && (
           <button
             type="button"
-            onClick={() => setCart([])}
+            onClick={() => {
+              setCart([]);
+              setActivePendingOrder(null);
+              setLoadedOrderNotice(null);
+            }}
             className="text-xs font-medium text-[#667085] hover:text-[#B91C1C] transition-colors"
           >
             Vaciar
           </button>
         )}
       </div>
+
+      {activePendingOrder && (
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--brand-soft-border)] bg-[var(--brand-soft)] px-5 py-2.5 text-xs">
+          <div className="min-w-0">
+            <p className="font-semibold text-[var(--brand-primary)] truncate">
+              Pedido {activePendingOrder.folio} · {activePendingOrder.customerName}
+            </p>
+            {(activePendingOrder.deliveryMethod === 'domicilio' || activePendingOrder.customerPhone) && (
+              <p className="text-[11px] text-[#475467] truncate">
+                {activePendingOrder.deliveryMethod === 'domicilio' ? 'Envío a domicilio' : 'Recoger en tienda'}
+                {activePendingOrder.customerPhone ? ` · ${activePendingOrder.customerPhone}` : ''}
+              </p>
+            )}
+            {loadedOrderNotice && (
+              <p className="text-[11px] text-[#B45309] truncate">{loadedOrderNotice}</p>
+            )}
+            {activePendingOrder.transferReceiptUrl && (
+              <button
+                type="button"
+                onClick={() => setPreviewReceiptOrder(activePendingOrder)}
+                className="mt-1 inline-flex items-center gap-1 font-semibold text-[#15803D] hover:underline"
+              >
+                <ImagePlus className="h-3 w-3" />
+                Ver comprobante de transferencia
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setActivePendingOrder(null);
+              setLoadedOrderNotice(null);
+            }}
+            className="text-[var(--brand-primary)] hover:underline font-medium shrink-0"
+          >
+            Desvincular
+          </button>
+        </div>
+      )}
 
       <div className="flex-1 overflow-y-auto px-5 py-4">
         {cart.length === 0 ? (
@@ -301,17 +500,48 @@ export const POSView: React.FC<POSViewProps> = ({
           </div>
         ) : (
           <ul className="divide-y divide-[#E4E7EC]">
-            {cart.map(({ product, quantity }) => (
+            {cart.map(({ product, quantity }) => {
+              const hasOffer = isProductOfferActive(product);
+              const unitPrice = getEffectiveUnitPrice(product);
+              const discPct = getOfferDiscountPercent(product);
+              return (
               <li key={product.id} className="py-3 first:pt-0">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium text-[#111827]">{product.name}</p>
+                    {hasOffer && (
+                      <p className="mt-0.5 inline-flex items-center gap-1 rounded bg-[#FFF7ED] border border-[#FED7AA] px-1.5 py-0.5 text-[10px] font-bold text-[#C2410C]">
+                        <Tag className="h-2.5 w-2.5" />
+                        {product.offerLabel || `Oferta -${discPct}%`}
+                      </p>
+                    )}
+                    {product.isBackorder && (
+                      <p className="text-[10px] font-semibold text-[#6D28D9] truncate">
+                        Por pedido{product.leadTime ? ` · ${product.leadTime}` : ''}
+                      </p>
+                    )}
+                    {product.isKit && product.kitItems && product.kitItems.length > 0 && (
+                      <p className="text-[10px] text-[var(--brand-primary)] truncate">
+                        Incluye: {formatKitSummary(product)}
+                      </p>
+                    )}
                     <p className="mt-0.5 text-xs text-[#667085] font-mono tabular-nums">
-                      {formatCurrency(product.price, currency)} c/u
+                      {hasOffer && (
+                        <span className="mr-1 line-through text-[#98A2B3]">
+                          {formatCurrency(product.price, currency)}
+                        </span>
+                      )}
+                      <span className={hasOffer ? 'font-bold text-[#C2410C]' : ''}>
+                        {formatCurrency(unitPrice, currency)}
+                      </span>{' '}
+                      c/u ·{' '}
+                      <span className="font-sans text-[11px]">
+                        {formatProductTaxBadge(product, settings.taxRate)}
+                      </span>
                     </p>
                   </div>
-                  <p className="text-sm font-semibold text-[#111827] font-mono tabular-nums shrink-0">
-                    {formatCurrency(product.price * quantity, currency)}
+                  <p className={`text-sm font-semibold font-mono tabular-nums shrink-0 ${hasOffer ? 'text-[#C2410C]' : 'text-[#111827]'}`}>
+                    {formatCurrency(unitPrice * quantity, currency)}
                   </p>
                 </div>
                 <div className="mt-2.5 flex items-center justify-between">
@@ -331,7 +561,7 @@ export const POSView: React.FC<POSViewProps> = ({
                       type="button"
                       onClick={() => updateQty(product.id, 1)}
                       aria-label={`Agregar una unidad de ${product.name}`}
-                      disabled={quantity >= product.stock}
+                      disabled={!product.isBackorder && quantity >= getEffectiveProductStock(product, products)}
                       className="flex h-8 w-8 items-center justify-center text-[#475467] hover:bg-[#F2F4F7] disabled:opacity-40 rounded-r-lg"
                     >
                       <Plus className="h-3.5 w-3.5" />
@@ -347,7 +577,8 @@ export const POSView: React.FC<POSViewProps> = ({
                   </button>
                 </div>
               </li>
-            ))}
+              );
+            })}
           </ul>
         )}
       </div>
@@ -364,7 +595,7 @@ export const POSView: React.FC<POSViewProps> = ({
             step="1"
             value={discount}
             onChange={(e) => setDiscount(e.target.value)}
-            className="w-24 rounded-md border border-[#D0D5DD] bg-white px-2.5 py-1 text-right font-mono text-xs tabular-nums text-[#111827] focus:border-[#0F766E] focus:outline-none"
+            className="w-24 rounded-md border border-[#D0D5DD] bg-white px-2.5 py-1 text-right font-mono text-xs tabular-nums text-[#111827] focus:border-[var(--brand-primary)] focus:outline-none"
           />
         </div>
 
@@ -374,7 +605,7 @@ export const POSView: React.FC<POSViewProps> = ({
             type="checkbox"
             checked={taxEnabled}
             onChange={(e) => setTaxEnabled(e.target.checked)}
-            className="h-4 w-4 rounded border-[#D0D5DD] accent-[#0F766E]"
+            className="h-4 w-4 rounded border-[#D0D5DD] accent-[var(--brand-primary)]"
           />
         </label>
 
@@ -389,10 +620,16 @@ export const POSView: React.FC<POSViewProps> = ({
               <span className="font-mono tabular-nums">-{formatCurrency(totals.discount, currency)}</span>
             </div>
           )}
-          {taxEnabled && (
+          {taxEnabled && (totals.taxAdded ?? 0) > 0 && (
             <div className="flex justify-between">
-              <span>IVA</span>
-              <span className="font-mono tabular-nums">{formatCurrency(totals.tax, currency)}</span>
+              <span>IVA agregado</span>
+              <span className="font-mono tabular-nums">{formatCurrency(totals.taxAdded ?? 0, currency)}</span>
+            </div>
+          )}
+          {taxEnabled && (totals.taxIncluded ?? 0) > 0 && (
+            <div className="flex justify-between text-[var(--brand-primary)]">
+              <span>IVA incluido (ya en precio)</span>
+              <span className="font-mono tabular-nums">{formatCurrency(totals.taxIncluded ?? 0, currency)}</span>
             </div>
           )}
           <div className="flex justify-between pt-2 text-base font-bold text-[#111827]">
@@ -407,7 +644,7 @@ export const POSView: React.FC<POSViewProps> = ({
           type="button"
           onClick={openCheckout}
           disabled={cart.length === 0}
-          className="w-full rounded-lg bg-[#0F766E] px-4 py-3 text-sm font-semibold text-white hover:bg-[#0D645E] disabled:opacity-45 transition-colors"
+          className="w-full rounded-lg bg-[var(--brand-primary)] px-4 py-3 text-sm font-semibold text-white hover:bg-[var(--brand-primary-hover)] disabled:opacity-45 transition-colors"
         >
           Cobrar {cart.length > 0 ? formatCurrency(totals.total, currency) : ''}
         </button>
@@ -415,8 +652,177 @@ export const POSView: React.FC<POSViewProps> = ({
     </div>
   );
 
+  const handleCashierLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCashierError(null);
+    const cleanUser = normalizeUsername(cashierUser);
+    if (!cleanUser) {
+      setCashierError('Ingresa tu usuario de cajero.');
+      return;
+    }
+
+    setCashierBusy(true);
+    try {
+      const target = members.find(
+        (m) => m.username && normalizeUsername(m.username) === cleanUser
+      );
+      if (!target || !target.active) {
+        setCashierError('Usuario no encontrado o desactivado.');
+        return;
+      }
+
+      // Password is optional for cashiers: only verify if configured on this member
+      if (target.passwordHash && target.passwordSalt) {
+        if (!cashierPass) {
+          setCashierError('Este usuario tiene contraseña. Ingrésala para abrir caja.');
+          return;
+        }
+        const computed = await hashSubUserPassword(target.passwordSalt, cleanUser, cashierPass);
+        if (computed !== target.passwordHash) {
+          setCashierError('Contraseña incorrecta. Verifica tus datos.');
+          return;
+        }
+      }
+
+      setCashierPass('');
+      setCashierError(null);
+      onCashierSignIn(target);
+    } finally {
+      setCashierBusy(false);
+    }
+  };
+
+  if (!activeCashier) {
+    const availableMembers = members.filter((m) => m.active && m.username);
+    return (
+      <div className="mx-auto max-w-md py-6">
+        <div className="overflow-hidden rounded-2xl border border-[#E4E7EC] bg-white">
+          <div className="bg-[#0F172A] px-6 py-5 text-white">
+            <div className="flex items-center gap-2 text-teal-400">
+              <Lock className="h-4 w-4" />
+              <span className="text-xs font-semibold">Abrir turno de caja</span>
+            </div>
+            <h2 className="mt-1.5 text-xl font-bold font-display">
+              Iniciar como cajero
+            </h2>
+            <p className="mt-1 text-xs text-slate-300 leading-relaxed">
+              Ingresa tu usuario para comenzar a cobrar en <strong>{businessName}</strong>. Si tu
+              cuenta no tiene contraseña, deja el campo vacío.
+            </p>
+          </div>
+
+          <form onSubmit={handleCashierLogin} className="p-6 space-y-4">
+            <div>
+              <label htmlFor="pos-cashier-user" className="block text-xs font-medium text-[#344054]">
+                Usuario de cajero
+              </label>
+              <input
+                id="pos-cashier-user"
+                type="text"
+                autoComplete="username"
+                required
+                value={cashierUser}
+                onChange={(e) => {
+                  setCashierUser(normalizeUsername(e.target.value));
+                  setCashierError(null);
+                }}
+                placeholder={availableMembers[0]?.username || 'caja1'}
+                className="mt-1 w-full rounded-lg border border-[#D0D5DD] px-3 py-2.5 font-mono text-sm text-[#111827] focus:border-[var(--brand-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]/15"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="pos-cashier-pass" className="block text-xs font-medium text-[#344054]">
+                Contraseña (opcional si no tienes una)
+              </label>
+              <input
+                id="pos-cashier-pass"
+                type="password"
+                autoComplete="current-password"
+                value={cashierPass}
+                onChange={(e) => {
+                  setCashierPass(e.target.value);
+                  setCashierError(null);
+                }}
+                placeholder="Dejar vacía si no aplica"
+                className="mt-1 w-full rounded-lg border border-[#D0D5DD] px-3 py-2.5 text-sm text-[#111827] focus:border-[var(--brand-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]/15"
+              />
+            </div>
+
+            {cashierError && (
+              <p role="alert" className="text-xs font-medium text-[#B91C1C]">
+                {cashierError}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={cashierBusy || availableMembers.length === 0}
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--brand-primary)] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[var(--brand-primary-hover)] disabled:opacity-50"
+            >
+              <KeyRound className="h-4 w-4" />
+              {cashierBusy ? 'Verificando...' : 'Entrar a caja'}
+            </button>
+
+            {availableMembers.length === 0 ? (
+              <p className="border-t border-[#E4E7EC] pt-3 text-[11px] text-[#B45309]">
+                No hay usuarios activos con nombre de usuario. Créalos desde la sección{' '}
+                <strong>Usuarios</strong>.
+              </p>
+            ) : isDemoMode ? (
+              <p className="border-t border-[#E4E7EC] pt-3 text-[11px] text-[#667085] leading-relaxed">
+                Usuarios disponibles:{' '}
+                <span className="font-mono text-[#111827]">
+                  {availableMembers.map((m) => m.username).join(', ')}
+                </span>
+                . Si un cajero no tiene contraseña, déjala vacía.
+              </p>
+            ) : null}
+          </form>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E4E7EC] bg-white px-4 py-2.5 text-xs">
+        <span className="text-[#475467]">
+          Atiende en caja: <strong className="text-[#111827]">{activeCashier.name}</strong>{' '}
+          {activeCashier.username ? (
+            <span className="font-mono text-[var(--brand-primary)]">@{activeCashier.username}</span>
+          ) : null}
+        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setOrdersDrawerOpen(true)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+              openOrders.length > 0
+                ? 'border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--brand-primary)]'
+                : 'border-[#D0D5DD] text-[#344054] hover:bg-[#F9FAFB]'
+            }`}
+          >
+            <Bell className="h-3.5 w-3.5" />
+            <span>Pedidos de clientes</span>
+            {openOrders.length > 0 && (
+              <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--brand-primary)] px-1 font-mono text-[10px] font-bold text-white">
+                {openOrders.length}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onCashierSignOut}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#D0D5DD] px-2.5 py-1 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB]"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Cambiar cajero
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       {/* Catalog column */}
       <div className="lg:col-span-8 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -431,7 +837,7 @@ export const POSView: React.FC<POSViewProps> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar producto o SKU..."
-              className="w-full rounded-lg border border-[#D0D5DD] bg-white pl-9 pr-3.5 py-2.5 text-sm text-[#111827] placeholder:text-[#98A2B3] focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/15"
+              className="w-full rounded-lg border border-[#D0D5DD] bg-white pl-9 pr-3.5 py-2.5 text-sm text-[#111827] placeholder:text-[#98A2B3] focus:border-[var(--brand-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]/15"
             />
           </div>
 
@@ -467,19 +873,28 @@ export const POSView: React.FC<POSViewProps> = ({
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3.5">
+          <div
+            className={`grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 ${
+              settings.branding?.density === 'compact' ? 'gap-2.5' : 'gap-3.5'
+            }`}
+          >
             {filteredProducts.map((product) => {
               const inCart = cart.find((i) => i.product.id === product.id)?.quantity ?? 0;
-              const lowStock = product.stock <= product.minStock;
-              const outOfStock = product.stock <= 0;
+              const effStock = getEffectiveProductStock(product, products);
+              const isOrderItem = Boolean(product.isBackorder);
+              const lowStock = !isOrderItem && effStock <= product.minStock;
+              const outOfStock = !isOrderItem && effStock <= 0;
+              const hasOffer = isProductOfferActive(product);
+              const unitPrice = getEffectiveUnitPrice(product);
+              const discPct = getOfferDiscountPercent(product);
               return (
                 <button
                   key={product.id}
                   type="button"
                   disabled={outOfStock}
                   onClick={() => addToCart(product)}
-                  aria-label={`Agregar ${product.name} por ${formatCurrency(product.price, currency)}`}
-                  className="group flex flex-col overflow-hidden rounded-xl border border-[#E4E7EC] bg-white text-left transition-colors hover:border-[#0F766E] disabled:opacity-55 focus-visible:outline-2 focus-visible:outline-[#0F766E]"
+                  aria-label={`Agregar ${product.name} por ${formatCurrency(unitPrice, currency)}`}
+                  className="group flex flex-col overflow-hidden rounded-xl border border-[#E4E7EC] bg-white text-left transition-colors hover:border-[var(--brand-primary)] disabled:opacity-55 focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)]"
                 >
                   <div className="relative aspect-square w-full overflow-hidden bg-[#F2F4F7]">
                     {product.imageUrl ? (
@@ -497,8 +912,25 @@ export const POSView: React.FC<POSViewProps> = ({
                         <span className="mt-1 text-[11px] text-[#667085]">{product.category}</span>
                       </div>
                     )}
+                    <div className="absolute left-2 top-2 flex flex-col items-start gap-1">
+                      {hasOffer && (
+                        <span className="inline-flex items-center gap-0.5 rounded-md bg-[#EA580C] px-1.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
+                          <Tag className="h-2.5 w-2.5" />
+                          {product.offerLabel || `-${discPct}%`}
+                        </span>
+                      )}
+                      {isOrderItem ? (
+                        <span className="rounded-md bg-[#5B21B6]/90 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                          Por pedido
+                        </span>
+                      ) : product.isKit ? (
+                        <span className="rounded-md bg-[#0F172A]/85 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                          KIT · {product.kitItems?.length || 0}
+                        </span>
+                      ) : null}
+                    </div>
                     {inCart > 0 && (
-                      <span className="absolute right-2 top-2 flex h-6 min-w-6 items-center justify-center rounded-md bg-[#0F766E] px-1.5 font-mono text-xs font-semibold text-white">
+                      <span className="absolute right-2 top-2 flex h-6 min-w-6 items-center justify-center rounded-md bg-[var(--brand-primary)] px-1.5 font-mono text-xs font-semibold text-white">
                         {inCart}
                       </span>
                     )}
@@ -513,19 +945,41 @@ export const POSView: React.FC<POSViewProps> = ({
                       </h3>
                     </div>
                     <div className="mt-3 flex items-baseline justify-between gap-2">
-                      <span className="font-mono text-sm font-bold tabular-nums text-[#111827]">
-                        {formatCurrency(product.price, currency)}
-                      </span>
+                      <div>
+                        {hasOffer && (
+                          <span className="block font-mono text-[10px] text-[#98A2B3] line-through tabular-nums">
+                            {formatCurrency(product.price, currency)}
+                          </span>
+                        )}
+                        <span
+                          className={`font-mono text-sm font-bold tabular-nums ${
+                            hasOffer ? 'text-[#C2410C]' : 'text-[#111827]'
+                          }`}
+                        >
+                          {formatCurrency(unitPrice, currency)}
+                        </span>
+                        <span className="block text-[10px] font-medium text-[#667085]">
+                          {formatProductTaxBadge(product, settings.taxRate)}
+                        </span>
+                      </div>
                       <span
-                        className={`text-[11px] font-medium tabular-nums ${
-                          outOfStock
+                        className={`text-[11px] font-medium tabular-nums text-right ${
+                          isOrderItem
+                            ? 'text-[#6D28D9]'
+                            : outOfStock
                             ? 'text-[#B91C1C]'
                             : lowStock
                             ? 'text-[#B45309]'
                             : 'text-[#667085]'
                         }`}
                       >
-                        {outOfStock ? 'Agotado' : `${product.stock} disp.`}
+                        {isOrderItem
+                          ? 'Bajo pedido'
+                          : outOfStock
+                          ? 'Agotado'
+                          : product.isKit
+                          ? `${effStock} kits`
+                          : `${effStock} disp.`}
                       </span>
                     </div>
                   </div>
@@ -547,7 +1001,7 @@ export const POSView: React.FC<POSViewProps> = ({
           <button
             type="button"
             onClick={() => setMobileCartOpen(true)}
-            className="flex w-full items-center justify-between rounded-xl bg-[#0F766E] px-4 py-3 text-sm font-semibold text-white shadow-lg"
+            className="flex w-full items-center justify-between rounded-xl bg-[var(--brand-primary)] px-4 py-3 text-sm font-semibold text-white shadow-lg"
           >
             <span className="inline-flex items-center gap-2">
               <ShoppingCart className="h-4 w-4" />
@@ -573,6 +1027,201 @@ export const POSView: React.FC<POSViewProps> = ({
               </button>
             </div>
             <div className="h-[72vh]">{renderCartContent()}</div>
+          </div>
+        </div>
+      )}
+
+      {/* Incoming Customer Self-Orders Modal */}
+      {ordersDrawerOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 overflow-y-auto">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pos-orders-title"
+            className="my-auto w-full max-w-lg rounded-2xl border border-[#E4E7EC] bg-white overflow-hidden"
+          >
+            <div className="flex items-center justify-between border-b border-[#E4E7EC] px-6 py-4">
+              <div>
+                <h2 id="pos-orders-title" className="text-lg font-bold text-[#111827] font-display">
+                  Pedidos de clientes ({openOrders.length})
+                </h2>
+                <p className="text-xs text-[#667085]">
+                  Carga cualquier pedido directo al ticket para cobrarlo en caja.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOrdersDrawerOpen(false)}
+                aria-label="Cerrar pedidos"
+                className="rounded-lg p-1.5 text-[#667085] hover:bg-[#F2F4F7]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="max-h-[62vh] overflow-y-auto p-5 space-y-3">
+              {openOrders.length === 0 ? (
+                <div className="py-10 text-center space-y-3">
+                  <Bell className="mx-auto h-8 w-8 text-[#98A2B3]" />
+                  <div>
+                    <p className="text-sm font-semibold text-[#111827]">
+                      No hay pedidos pendientes en caja
+                    </p>
+                    <p className="mt-1 text-xs text-[#667085] max-w-xs mx-auto leading-relaxed">
+                      Comparte el enlace de <strong>Pedido directo a Caja</strong> para que tus
+                      clientes elijan productos y te lleguen aquí al instante.
+                    </p>
+                  </div>
+                  {onOpenShareCatalog && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOrdersDrawerOpen(false);
+                        onOpenShareCatalog();
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--brand-primary)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
+                    >
+                      <Share2 className="h-3.5 w-3.5" />
+                      Obtener enlace para clientes
+                    </button>
+                  )}
+                </div>
+              ) : (
+                openOrders.map((order) => (
+                  <div
+                    key={order.id}
+                    className={`rounded-xl border p-4 space-y-3 ${
+                      order.status === 'loaded'
+                        ? 'border-[var(--brand-soft-border)] bg-[var(--brand-soft)]'
+                        : 'border-[#E4E7EC] bg-white'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-sm font-bold text-[var(--brand-primary)]">
+                            {order.folio}
+                          </span>
+                          <span className="text-xs font-semibold text-[#111827] truncate">
+                            {order.customerName}
+                          </span>
+                          {order.deliveryMethod && (
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                order.deliveryMethod === 'domicilio'
+                                  ? 'bg-[#EDE9FE] text-[#5B21B6]'
+                                  : 'bg-[#F2F4F7] text-[#344054]'
+                              }`}
+                            >
+                              {order.deliveryMethod === 'domicilio' ? 'Envío a domicilio' : 'En tienda'}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-[#667085]">
+                          {order.itemCount} {order.itemCount === 1 ? 'artículo' : 'artículos'} ·{' '}
+                          {new Date(order.createdAt).toLocaleTimeString('es-MX', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                          {order.customerPhone ? ` · Tel ${order.customerPhone}` : ''}
+                          {order.paymentPreference ? ` · Pago: ${order.paymentPreference}` : ''}
+                          {order.status === 'loaded' ? ' · En caja' : ''}
+                        </p>
+                        {order.shippingAddress && (
+                          <p className="mt-1 text-xs text-[#344054]">
+                            Dirección: <strong>{order.shippingAddress}</strong>
+                          </p>
+                        )}
+                        {order.note && (
+                          <p className="mt-1 text-xs text-[#475467] italic">“{order.note}”</p>
+                        )}
+                      </div>
+                      <p className="font-mono text-base font-bold tabular-nums text-[#111827] shrink-0">
+                        {formatCurrency(order.estimatedTotal, currency)}
+                      </p>
+                    </div>
+
+                    <ul className="divide-y divide-[#E4E7EC] rounded-lg border border-[#E4E7EC] bg-white text-xs">
+                      {order.items.map((it) => (
+                        <li key={it.productId} className="flex items-center justify-between gap-2 px-3 py-1.5">
+                          <span className="truncate text-[#344054]">
+                            <strong className="font-mono">{it.quantity}×</strong> {it.name}
+                          </span>
+                          <span className="font-mono text-[#667085] shrink-0">
+                            {formatCurrency(it.lineTotal, currency)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+
+                    {order.transferReceiptUrl && (
+                      <div className="flex items-center gap-3 rounded-lg border border-[#BBF7D0] bg-[#F0FDF4] p-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewReceiptOrder(order)}
+                          aria-label={`Ampliar comprobante del pedido ${order.folio}`}
+                          className="h-12 w-12 shrink-0 overflow-hidden rounded-md border border-[#86EFAC] bg-white"
+                        >
+                          <img
+                            src={order.transferReceiptUrl}
+                            alt={`Comprobante de transferencia ${order.folio}`}
+                            className="h-full w-full object-cover"
+                          />
+                        </button>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-semibold text-[#166534]">
+                            Comprobante de transferencia adjunto
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setPreviewReceiptOrder(order)}
+                            className="mt-0.5 text-[11px] font-semibold text-[#15803D] hover:underline"
+                          >
+                            Ver imagen completa
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onUpdatePendingOrderStatus?.(order.id, 'cancelled')}
+                        className="rounded-lg border border-[#D0D5DD] bg-white px-3 py-1.5 text-xs font-semibold text-[#B91C1C] hover:bg-[#FEF2F2]"
+                      >
+                        Descartar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleLoadPendingOrder(order)}
+                        className="rounded-lg bg-[var(--brand-primary)] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
+                      >
+                        Cargar en caja
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {onOpenShareCatalog && openOrders.length > 0 && (
+              <div className="border-t border-[#E4E7EC] bg-[#F9FAFB] px-5 py-3 flex items-center justify-between gap-3">
+                <span className="text-[11px] text-[#667085]">
+                  Comparte el enlace de pedido con nuevos clientes.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrdersDrawerOpen(false);
+                    onOpenShareCatalog();
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white px-3 py-1.5 text-xs font-semibold text-[#111827] hover:bg-[#F9FAFB] whitespace-nowrap"
+                >
+                  <Share2 className="h-3.5 w-3.5 text-[var(--brand-primary)]" />
+                  Ver enlace
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -632,7 +1281,7 @@ export const POSView: React.FC<POSViewProps> = ({
                       }}
                       className={`flex flex-col items-center justify-center gap-1.5 rounded-lg border px-3 py-3 text-xs font-semibold transition-colors ${
                         paymentMethod === id
-                          ? 'border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]'
+                          ? 'border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--brand-primary)]'
                           : 'border-[#E4E7EC] bg-white text-[#344054] hover:bg-[#F9FAFB]'
                       }`}
                     >
@@ -675,7 +1324,7 @@ export const POSView: React.FC<POSViewProps> = ({
                     step="0.01"
                     value={cashTendered}
                     onChange={(e) => setCashTendered(e.target.value)}
-                    className="w-full rounded-lg border border-[#D0D5DD] bg-white px-3.5 py-2.5 font-mono text-base tabular-nums text-[#111827] focus:border-[#0F766E] focus:outline-none"
+                    className="w-full rounded-lg border border-[#D0D5DD] bg-white px-3.5 py-2.5 font-mono text-base tabular-nums text-[#111827] focus:border-[var(--brand-primary)] focus:outline-none"
                   />
                   {(() => {
                     const c = calculateCashChange(totals.total, Number(cashTendered) || 0);
@@ -861,6 +1510,128 @@ export const POSView: React.FC<POSViewProps> = ({
                 </div>
               )}
 
+              {/* Fulfillment / Shipping tracking toggle */}
+              <div className="space-y-3 rounded-xl border border-[#E4E7EC] bg-[#F9FAFB] p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-semibold text-[#344054]">
+                    <Truck className="h-3.5 w-3.5 text-[#6D28D9]" />
+                    Tipo de entrega
+                  </span>
+                  {cart.some((i) => i.product.isBackorder) && (
+                    <span className="text-[10px] font-semibold text-[#6D28D9]">
+                      Incluye producto por pedido
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="Tipo de entrega">
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={fulfillmentType === 'inmediata'}
+                    onClick={() => setFulfillmentType('inmediata')}
+                    className={`rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
+                      fulfillmentType === 'inmediata'
+                        ? 'border-[var(--brand-primary)] bg-white text-[var(--brand-primary)]'
+                        : 'border-[#E4E7EC] bg-transparent text-[#475467] hover:bg-white'
+                    }`}
+                  >
+                    Entrega inmediata
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={fulfillmentType === 'pedido'}
+                    onClick={() => setFulfillmentType('pedido')}
+                    className={`rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
+                      fulfillmentType === 'pedido'
+                        ? 'border-[#6D28D9] bg-white text-[#5B21B6]'
+                        : 'border-[#E4E7EC] bg-transparent text-[#475467] hover:bg-white'
+                    }`}
+                  >
+                    Por pedido / Envío
+                  </button>
+                </div>
+                {fulfillmentType === 'pedido' && (
+                  <div className="space-y-2.5 pt-1">
+                    <div>
+                      <label htmlFor="checkout-ship-status" className="block text-xs font-medium text-[#344054]">
+                        Estado inicial del envío
+                      </label>
+                      <select
+                        id="checkout-ship-status"
+                        value={shippingStatus}
+                        onChange={(e) => setShippingStatus(e.target.value as ShippingStatus)}
+                        className="mt-1 w-full rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-xs font-medium text-[#111827]"
+                      >
+                        {SHIPPING_STATUS_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label htmlFor="checkout-carrier" className="block text-xs font-medium text-[#344054]">
+                          Paquetería / envío
+                        </label>
+                        <input
+                          id="checkout-carrier"
+                          type="text"
+                          maxLength={60}
+                          value={shippingCarrier}
+                          onChange={(e) => setShippingCarrier(e.target.value)}
+                          placeholder="Ej. Estafeta, DHL..."
+                          className="mt-1 w-full rounded-lg border border-[#D0D5DD] bg-white px-2.5 py-1.5 text-xs text-[#111827]"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="checkout-tracking" className="block text-xs font-medium text-[#344054]">
+                          No. de guía (opc.)
+                        </label>
+                        <input
+                          id="checkout-tracking"
+                          type="text"
+                          maxLength={80}
+                          value={trackingNumber}
+                          onChange={(e) => setTrackingNumber(e.target.value)}
+                          placeholder="Ej. 123456789"
+                          className="mt-1 w-full rounded-lg border border-[#D0D5DD] bg-white px-2.5 py-1.5 font-mono text-xs text-[#111827]"
+                        />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label htmlFor="checkout-eta" className="block text-xs font-medium text-[#344054]">
+                          Entrega estimada
+                        </label>
+                        <input
+                          id="checkout-eta"
+                          type="date"
+                          value={estimatedDelivery}
+                          onChange={(e) => setEstimatedDelivery(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-[#D0D5DD] bg-white px-2.5 py-1.5 text-xs text-[#111827]"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="checkout-ship-notes" className="block text-xs font-medium text-[#344054]">
+                          Nota de envío
+                        </label>
+                        <input
+                          id="checkout-ship-notes"
+                          type="text"
+                          maxLength={240}
+                          value={shippingNotes}
+                          onChange={(e) => setShippingNotes(e.target.value)}
+                          placeholder="Ej. Color negro, entrega..."
+                          className="mt-1 w-full rounded-lg border border-[#D0D5DD] bg-white px-2.5 py-1.5 text-xs text-[#111827]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               {checkoutError && (
                 <p role="alert" className="text-sm font-medium text-[#B91C1C]">
                   {checkoutError}
@@ -877,7 +1648,7 @@ export const POSView: React.FC<POSViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="rounded-lg bg-[#0F766E] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#0D645E]"
+                  className="rounded-lg bg-[var(--brand-primary)] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
                 >
                   Confirmar venta
                 </button>
@@ -923,6 +1694,7 @@ export const POSView: React.FC<POSViewProps> = ({
                   sale={receiptSale}
                   currency={currency}
                   ticket={settings.ticket}
+                  branding={settings.branding}
                   fallbackBusinessName={businessName}
                   printable
                 />
@@ -939,7 +1711,7 @@ export const POSView: React.FC<POSViewProps> = ({
                   value={whatsappPhone}
                   onChange={(e) => setWhatsappPhone(e.target.value)}
                   placeholder="Ej. 55 4120 8891"
-                  className="mt-1 w-full rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 font-mono text-sm text-[#111827] focus:border-[#0F766E] focus:outline-none"
+                  className="mt-1 w-full rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 font-mono text-sm text-[#111827] focus:border-[var(--brand-primary)] focus:outline-none"
                 />
               </div>
 
@@ -974,7 +1746,7 @@ export const POSView: React.FC<POSViewProps> = ({
               <button
                 type="button"
                 onClick={() => setReceiptSale(null)}
-                className="mt-2.5 w-full rounded-lg bg-[#0F766E] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#0D645E]"
+                className="mt-2.5 w-full rounded-lg bg-[var(--brand-primary)] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
               >
                 Nueva venta
               </button>
@@ -982,6 +1754,55 @@ export const POSView: React.FC<POSViewProps> = ({
           </div>
         );
       })()}
+
+      {/* Full-size Transfer Receipt Lightbox Modal */}
+      {previewReceiptOrder?.transferReceiptUrl && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="receipt-img-title"
+            className="w-full max-w-lg overflow-hidden rounded-2xl border border-[#E4E7EC] bg-white shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-[#E4E7EC] px-5 py-3.5">
+              <div>
+                <h2 id="receipt-img-title" className="text-sm font-bold text-[#111827] font-display">
+                  Comprobante de transferencia · {previewReceiptOrder.folio}
+                </h2>
+                <p className="text-xs text-[#667085]">
+                  {previewReceiptOrder.customerName} ·{' '}
+                  {formatCurrency(previewReceiptOrder.estimatedTotal, currency)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewReceiptOrder(null)}
+                aria-label="Cerrar comprobante"
+                className="rounded-lg p-1.5 text-[#667085] hover:bg-[#F2F4F7]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="bg-[#F8FAFC] p-4 flex items-center justify-center max-h-[70vh] overflow-auto">
+              <img
+                src={previewReceiptOrder.transferReceiptUrl}
+                alt={`Comprobante de transferencia de ${previewReceiptOrder.customerName}`}
+                className="max-h-[62vh] w-auto rounded-lg object-contain border border-[#E4E7EC] bg-white"
+              />
+            </div>
+            <div className="flex justify-end border-t border-[#E4E7EC] px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setPreviewReceiptOrder(null)}
+                className="rounded-lg bg-[var(--brand-primary)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
+              >
+                Listo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      </div>
     </div>
   );
 };

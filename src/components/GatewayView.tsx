@@ -1,11 +1,41 @@
-import React, { useMemo, useState } from 'react';
-import { Check, CreditCard, MessageCircle, Printer, Receipt, Save } from 'lucide-react';
-import type { CurrencyCode, PaymentSettings, Sale, TicketCustomization } from '../types/pos';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  Check,
+  CreditCard,
+  ImagePlus,
+  MessageCircle,
+  Palette,
+  Printer,
+  Receipt,
+  RotateCcw,
+  Save,
+  Trash2,
+} from 'lucide-react';
+import type {
+  BrandingCornerStyle,
+  BrandingDensity,
+  BrandingHeaderStyle,
+  BrandingSidebarStyle,
+  CurrencyCode,
+  PaymentSettings,
+  PosBranding,
+  Sale,
+  TicketCustomization,
+} from '../types/pos';
+import {
+  BRAND_THEME_PRESETS,
   buildWhatsAppUrl,
   formatSaleTicketWhatsApp,
+  getBrandCornerClasses,
+  getBusinessInitials,
+  getContrastTextColor,
+  getDefaultBrandingConfig,
+  hexToRgba,
+  resolveBrandingConfig,
   resolveTicketConfig,
+  sanitizeHexColor,
 } from '../utils/posMath';
+import { compressImageToDataUrl } from '../utils/imageUtils';
 import { TicketPreview } from './TicketPreview';
 
 interface GatewayViewProps {
@@ -23,14 +53,20 @@ export const GatewayView: React.FC<GatewayViewProps> = ({
   canEdit,
   onSaveSettings,
 }) => {
-  const [section, setSection] = useState<'tickets' | 'gateway'>('tickets');
+  const [section, setSection] = useState<'branding' | 'tickets' | 'gateway'>('branding');
   const [draft, setDraft] = useState<PaymentSettings>(() => ({
     ...settings,
     ticket: resolveTicketConfig(businessName, settings.ticket),
+    branding: resolveBrandingConfig(businessName, settings.branding, settings.ticket),
   }));
   const [savedNotice, setSavedNotice] = useState(false);
+  const [logoUploading, setLogoUploading] = useState(false);
+  const [logoError, setLogoError] = useState<string | null>(null);
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
 
   const ticket: TicketCustomization = draft.ticket ?? resolveTicketConfig(businessName);
+  const branding: PosBranding =
+    draft.branding ?? resolveBrandingConfig(businessName, settings.branding, draft.ticket);
 
   const sampleSale: Sale = useMemo(
     () => ({
@@ -84,12 +120,50 @@ export const GatewayView: React.FC<GatewayViewProps> = ({
     }));
   };
 
+  const updateBranding = (patch: Partial<PosBranding>) => {
+    setDraft((prev) => ({
+      ...prev,
+      branding: {
+        ...resolveBrandingConfig(businessName, prev.branding, prev.ticket),
+        ...patch,
+      },
+    }));
+  };
+
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setLogoError(null);
+    setLogoUploading(true);
+    try {
+      const dataUrl = await compressImageToDataUrl(file, {
+        maxDimensions: [260, 200, 160],
+        maxLength: 52000,
+        preserveAlpha: true,
+      });
+      updateBranding({ logoUrl: dataUrl });
+    } catch (err) {
+      setLogoError(err instanceof Error ? err.message : 'No se pudo procesar el logo.');
+    } finally {
+      setLogoUploading(false);
+      if (logoInputRef.current) logoInputRef.current.value = '';
+    }
+  };
+
+  const handleResetBranding = () => {
+    setLogoError(null);
+    updateBranding(getDefaultBrandingConfig(businessName));
+  };
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit) return;
+    const cleanTicket = resolveTicketConfig(businessName, draft.ticket);
+    const cleanBranding = resolveBrandingConfig(businessName, draft.branding, cleanTicket);
     onSaveSettings({
       ...draft,
-      ticket: resolveTicketConfig(businessName, draft.ticket),
+      ticket: cleanTicket,
+      branding: cleanBranding,
       updatedAt: new Date().toISOString(),
     });
     setSavedNotice(true);
@@ -99,14 +173,32 @@ export const GatewayView: React.FC<GatewayViewProps> = ({
   const waPreviewText = formatSaleTicketWhatsApp(sampleSale, currency, ticket, businessName);
   const testWaUrl = buildWhatsAppUrl(ticket.contactPhone, waPreviewText, ticket.whatsappCountryCode);
 
+  const previewPrimary = sanitizeHexColor(branding.primaryColor);
+  const previewTextOnPrimary = getContrastTextColor(previewPrimary);
+  const previewSoft = hexToRgba(previewPrimary, 0.1);
+  const previewCorner = getBrandCornerClasses(branding.cornerStyle);
+  const previewDisplayName = branding.brandName || businessName;
+
   return (
     <form onSubmit={handleSave} className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div
           role="tablist"
-          aria-label="Configuración del negocio"
-          className="inline-flex items-center gap-1 rounded-lg bg-[#ECEFF3] p-1"
+          aria-label="Personalización y configuración del negocio"
+          className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-[#ECEFF3] p-1"
         >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={section === 'branding'}
+            onClick={() => setSection('branding')}
+            className={`inline-flex items-center gap-2 rounded-md px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+              section === 'branding' ? 'bg-white text-[#111827]' : 'text-[#475467] hover:text-[#111827]'
+            }`}
+          >
+            <Palette className="h-3.5 w-3.5" />
+            Apariencia y marca
+          </button>
           <button
             type="button"
             role="tab"
@@ -117,7 +209,7 @@ export const GatewayView: React.FC<GatewayViewProps> = ({
             }`}
           >
             <Receipt className="h-3.5 w-3.5" />
-            Personalizar tickets y WhatsApp
+            Tickets y WhatsApp
           </button>
           <button
             type="button"
@@ -129,14 +221,14 @@ export const GatewayView: React.FC<GatewayViewProps> = ({
             }`}
           >
             <CreditCard className="h-3.5 w-3.5" />
-            Pasarela de pagos e IVA
+            Pagos e IVA
           </button>
         </div>
 
         {canEdit && (
           <button
             type="submit"
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#0F766E] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#0D645E] whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--brand-primary)] px-5 py-2.5 text-sm font-semibold text-[var(--brand-primary-text)] hover:bg-[var(--brand-primary-hover)] whitespace-nowrap"
           >
             {savedNotice ? <Check className="h-4 w-4" /> : <Save className="h-4 w-4" />}
             {savedNotice ? 'Cambios guardados' : 'Guardar configuración'}
@@ -144,7 +236,541 @@ export const GatewayView: React.FC<GatewayViewProps> = ({
         )}
       </div>
 
-      {section === 'tickets' ? (
+      {section === 'branding' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Controls Column */}
+          <div className="lg:col-span-7 space-y-5 rounded-xl border border-[#E4E7EC] bg-white p-6">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-semibold text-[#111827] font-display">
+                  Personaliza tu punto de venta y catálogo
+                </h2>
+                <p className="mt-1 text-xs text-[#667085]">
+                  Sube tu logotipo, elige los colores de tu marca y define el estilo de tu caja, tickets y tienda en línea.
+                </p>
+              </div>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={handleResetBranding}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#D0D5DD] px-2.5 py-1.5 text-xs font-medium text-[#475467] hover:bg-[#F9FAFB]"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Restablecer
+                </button>
+              )}
+            </div>
+
+            {/* Logo uploader & URL */}
+            <div className="rounded-xl border border-[#E4E7EC] bg-[#F9FAFB] p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#D0D5DD] bg-white">
+                  {branding.logoUrl ? (
+                    <img
+                      src={branding.logoUrl}
+                      alt={`Logo de ${previewDisplayName}`}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-contain p-1"
+                    />
+                  ) : (
+                    <span
+                      style={{ backgroundColor: previewPrimary, color: previewTextOnPrimary }}
+                      className="flex h-full w-full items-center justify-center font-display text-lg font-bold"
+                    >
+                      {getBusinessInitials(previewDisplayName)}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex-1 min-w-0 space-y-2">
+                  <p className="text-xs font-semibold text-[#111827]">Logotipo del negocio</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      ref={logoInputRef}
+                      type="file"
+                      accept="image/*"
+                      disabled={!canEdit || logoUploading}
+                      onChange={handleLogoUpload}
+                      className="hidden"
+                      id="brand-logo-file"
+                    />
+                    <button
+                      type="button"
+                      disabled={!canEdit || logoUploading}
+                      onClick={() => logoInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#D0D5DD] bg-white px-3 py-1.5 text-xs font-semibold text-[#111827] hover:bg-[#F2F4F7] disabled:opacity-50"
+                    >
+                      <ImagePlus className="h-3.5 w-3.5 text-[var(--brand-primary)]" />
+                      {logoUploading ? 'Procesando...' : 'Subir logo'}
+                    </button>
+                    {branding.logoUrl && canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => updateBranding({ logoUrl: undefined })}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-2.5 py-1.5 text-xs font-semibold text-[#B91C1C] hover:bg-[#FEE2E2]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Quitar
+                      </button>
+                    )}
+                  </div>
+                  {logoError && (
+                    <p role="alert" className="text-[11px] font-medium text-[#B91C1C]">
+                      {logoError}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="br-logo-url" className="block text-[11px] font-medium text-[#475467]">
+                  O pega una URL de imagen pública (PNG, JPG o SVG)
+                </label>
+                <input
+                  id="br-logo-url"
+                  type="url"
+                  disabled={!canEdit}
+                  value={branding.logoUrl?.startsWith('data:') ? '' : branding.logoUrl || ''}
+                  onChange={(e) => updateBranding({ logoUrl: e.target.value || undefined })}
+                  placeholder={
+                    branding.logoUrl?.startsWith('data:')
+                      ? 'Logo subido desde tu dispositivo'
+                      : 'https://mi-sitio.com/logo.png'
+                  }
+                  className="mt-1 w-full rounded-lg border border-[#D0D5DD] bg-white px-3 py-1.5 text-xs"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-xs text-[#344054]">
+                {(
+                  [
+                    ['showLogoInPos', 'Mostrar en el POS'],
+                    ['showLogoInCatalog', 'Mostrar en catálogo'],
+                    ['showLogoInTicket', 'Mostrar en ticket'],
+                  ] as const
+                ).map(([field, label]) => (
+                  <label key={field} className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      disabled={!canEdit}
+                      checked={branding[field]}
+                      onChange={(e) => updateBranding({ [field]: e.target.checked })}
+                      className="h-4 w-4 rounded accent-[var(--brand-primary)]"
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            {/* Identity Fields */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="br-name" className="block text-xs font-medium text-[#344054]">
+                  Nombre visible de tu marca
+                </label>
+                <input
+                  id="br-name"
+                  type="text"
+                  disabled={!canEdit}
+                  value={branding.brandName || ''}
+                  onChange={(e) => updateBranding({ brandName: e.target.value })}
+                  placeholder={businessName}
+                  className="mt-1 w-full rounded-lg border border-[#D0D5DD] px-3 py-2 text-sm disabled:bg-[#F9FAFB]"
+                />
+              </div>
+              <div>
+                <label htmlFor="br-welcome" className="block text-xs font-medium text-[#344054]">
+                  Mensaje corto en barra superior (opcional)
+                </label>
+                <input
+                  id="br-welcome"
+                  type="text"
+                  disabled={!canEdit}
+                  value={branding.welcomeMessage || ''}
+                  onChange={(e) => updateBranding({ welcomeMessage: e.target.value })}
+                  placeholder="Ej. Sucursal Centro · Horario 9am - 8pm"
+                  className="mt-1 w-full rounded-lg border border-[#D0D5DD] px-3 py-2 text-sm disabled:bg-[#F9FAFB]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="br-tagline" className="block text-xs font-medium text-[#344054]">
+                Eslogan o descripción en tu catálogo
+              </label>
+              <input
+                id="br-tagline"
+                type="text"
+                disabled={!canEdit}
+                value={branding.tagline || ''}
+                onChange={(e) => updateBranding({ tagline: e.target.value })}
+                placeholder="Envíos el mismo día y atención por WhatsApp"
+                className="mt-1 w-full rounded-lg border border-[#D0D5DD] px-3 py-2 text-sm disabled:bg-[#F9FAFB]"
+              />
+            </div>
+
+            {/* Color Palette */}
+            <div className="border-t border-[#E4E7EC] pt-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-[#111827]">Paleta de colores</p>
+                <span className="font-mono text-[11px] text-[#667085]">{previewPrimary}</span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {BRAND_THEME_PRESETS.map((preset) => {
+                  const selected =
+                    sanitizeHexColor(branding.primaryColor) === preset.primaryColor.toUpperCase();
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() =>
+                        updateBranding({
+                          primaryColor: preset.primaryColor,
+                          accentColor: preset.accentColor,
+                        })
+                      }
+                      className={`flex items-center gap-2.5 rounded-lg border px-3 py-2 text-left text-xs font-semibold transition-colors ${
+                        selected
+                          ? 'border-[#111827] bg-[#F8FAFC] text-[#111827]'
+                          : 'border-[#E4E7EC] bg-white text-[#475467] hover:bg-[#F9FAFB]'
+                      }`}
+                    >
+                      <span
+                        style={{ backgroundColor: preset.primaryColor }}
+                        className="h-4 w-4 rounded-full shrink-0 border border-black/10"
+                      />
+                      <span className="truncate">{preset.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label htmlFor="br-color-primary" className="block text-xs font-medium text-[#344054]">
+                    Color principal personalizado
+                  </label>
+                  <div className="mt-1 flex items-center gap-2">
+                    <input
+                      id="br-color-primary"
+                      type="color"
+                      disabled={!canEdit}
+                      value={previewPrimary}
+                      onChange={(e) => updateBranding({ primaryColor: e.target.value.toUpperCase() })}
+                      className="h-9 w-11 cursor-pointer rounded border border-[#D0D5DD] bg-white p-0.5"
+                    />
+                    <input
+                      type="text"
+                      aria-label="Código hex color principal"
+                      disabled={!canEdit}
+                      value={branding.primaryColor}
+                      onChange={(e) => updateBranding({ primaryColor: e.target.value })}
+                      placeholder="#0F766E"
+                      className="flex-1 rounded-lg border border-[#D0D5DD] px-3 py-2 font-mono text-xs uppercase"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label htmlFor="br-color-accent" className="block text-xs font-medium text-[#344054]">
+                    Color secundario / detalle
+                  </label>
+                  <div className="mt-1 flex items-center gap-2">
+                    <input
+                      id="br-color-accent"
+                      type="color"
+                      disabled={!canEdit}
+                      value={sanitizeHexColor(branding.accentColor, previewPrimary)}
+                      onChange={(e) => updateBranding({ accentColor: e.target.value.toUpperCase() })}
+                      className="h-9 w-11 cursor-pointer rounded border border-[#D0D5DD] bg-white p-0.5"
+                    />
+                    <input
+                      type="text"
+                      aria-label="Código hex color secundario"
+                      disabled={!canEdit}
+                      value={branding.accentColor || previewPrimary}
+                      onChange={(e) => updateBranding({ accentColor: e.target.value })}
+                      placeholder="#0D9488"
+                      className="flex-1 rounded-lg border border-[#D0D5DD] px-3 py-2 font-mono text-xs uppercase"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Layout & Surface Styles */}
+            <div className="border-t border-[#E4E7EC] pt-4 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <span className="block text-xs font-medium text-[#344054]">
+                    Estilo de barra lateral (POS)
+                  </span>
+                  <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        ['light', 'Clara'],
+                        ['tinted', 'Tintada'],
+                        ['dark', 'Oscura'],
+                      ] as [BrandingSidebarStyle, string][]
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        disabled={!canEdit}
+                        onClick={() => updateBranding({ sidebarStyle: id })}
+                        className={`rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors ${
+                          branding.sidebarStyle === id
+                            ? 'border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--brand-primary)]'
+                            : 'border-[#D0D5DD] bg-white text-[#475467]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <span className="block text-xs font-medium text-[#344054]">
+                    Estilo de encabezado (POS y Tienda)
+                  </span>
+                  <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        ['light', 'Blanco'],
+                        ['brand', 'De marca'],
+                        ['dark', 'Oscuro'],
+                      ] as [BrandingHeaderStyle, string][]
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        disabled={!canEdit}
+                        onClick={() => updateBranding({ headerStyle: id })}
+                        className={`rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors ${
+                          branding.headerStyle === id
+                            ? 'border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--brand-primary)]'
+                            : 'border-[#D0D5DD] bg-white text-[#475467]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <span className="block text-xs font-medium text-[#344054]">Bordes de tarjetas y botones</span>
+                  <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        ['sharp', 'Recto'],
+                        ['medium', 'Medio'],
+                        ['soft', 'Suave'],
+                      ] as [BrandingCornerStyle, string][]
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        disabled={!canEdit}
+                        onClick={() => updateBranding({ cornerStyle: id })}
+                        className={`rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors ${
+                          branding.cornerStyle === id
+                            ? 'border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--brand-primary)]'
+                            : 'border-[#D0D5DD] bg-white text-[#475467]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <span className="block text-xs font-medium text-[#344054]">Densidad de vista en Caja</span>
+                  <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        ['comfortable', 'Cómoda'],
+                        ['compact', 'Compacta'],
+                      ] as [BrandingDensity, string][]
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        disabled={!canEdit}
+                        onClick={() => updateBranding({ density: id })}
+                        className={`rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors ${
+                          (branding.density || 'comfortable') === id
+                            ? 'border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--brand-primary)]'
+                            : 'border-[#D0D5DD] bg-white text-[#475467]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Social Links */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-[#E4E7EC] pt-4">
+              <div>
+                <label htmlFor="br-ig" className="block text-xs font-medium text-[#344054]">
+                  Instagram (opcional en catálogo)
+                </label>
+                <input
+                  id="br-ig"
+                  type="text"
+                  disabled={!canEdit}
+                  value={branding.socialInstagram || ''}
+                  onChange={(e) => updateBranding({ socialInstagram: e.target.value })}
+                  placeholder="@tunegocio"
+                  className="mt-1 w-full rounded-lg border border-[#D0D5DD] px-3 py-2 text-xs disabled:bg-[#F9FAFB]"
+                />
+              </div>
+              <div>
+                <label htmlFor="br-fb" className="block text-xs font-medium text-[#344054]">
+                  Facebook (opcional en catálogo)
+                </label>
+                <input
+                  id="br-fb"
+                  type="text"
+                  disabled={!canEdit}
+                  value={branding.socialFacebook || ''}
+                  onChange={(e) => updateBranding({ socialFacebook: e.target.value })}
+                  placeholder="https://facebook.com/tunegocio"
+                  className="mt-1 w-full rounded-lg border border-[#D0D5DD] px-3 py-2 text-xs disabled:bg-[#F9FAFB]"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Live Brand Preview Column */}
+          <div className="lg:col-span-5 space-y-4">
+            <div className="rounded-xl border border-[#E4E7EC] bg-[#F6F7F9] p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-[#344054]">Vista previa de tu POS</p>
+                <span className="text-[11px] text-[#667085]">En vivo</span>
+              </div>
+
+              <div
+                className={`overflow-hidden border border-[#D0D5DD] bg-[#F6F7F9] shadow-xs ${previewCorner.card}`}
+              >
+                {/* Mini Header */}
+                <div
+                  style={
+                    branding.headerStyle === 'brand'
+                      ? { backgroundColor: previewPrimary, color: previewTextOnPrimary }
+                      : branding.headerStyle === 'dark'
+                      ? { backgroundColor: '#0F172A', color: '#FFFFFF' }
+                      : { backgroundColor: '#FFFFFF', color: '#111827' }
+                  }
+                  className="flex items-center justify-between gap-2 border-b border-black/10 px-3.5 py-2.5"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    {branding.showLogoInPos && branding.logoUrl ? (
+                      <img
+                        src={branding.logoUrl}
+                        alt=""
+                        className="h-7 w-7 rounded bg-white/95 object-contain p-0.5 shrink-0"
+                      />
+                    ) : (
+                      <div
+                        style={{
+                          backgroundColor:
+                            branding.headerStyle === 'brand' ? '#FFFFFF' : previewPrimary,
+                          color: branding.headerStyle === 'brand' ? previewPrimary : previewTextOnPrimary,
+                        }}
+                        className={`flex h-7 w-7 items-center justify-center text-[11px] font-bold shrink-0 ${previewCorner.control}`}
+                      >
+                        {getBusinessInitials(previewDisplayName)}
+                      </div>
+                    )}
+                    <span className="text-xs font-bold truncate font-display">
+                      {previewDisplayName}
+                    </span>
+                  </div>
+                  {branding.welcomeMessage ? (
+                    <span className="text-[10px] opacity-80 truncate max-w-[120px]">
+                      {branding.welcomeMessage}
+                    </span>
+                  ) : null}
+                </div>
+
+                {/* Mini Sidebar + Content */}
+                <div className="grid grid-cols-12 min-h-[210px]">
+                  <div
+                    style={
+                      branding.sidebarStyle === 'dark'
+                        ? { backgroundColor: '#0F172A', color: '#E2E8F0' }
+                        : branding.sidebarStyle === 'tinted'
+                        ? { backgroundColor: previewSoft, color: '#111827' }
+                        : { backgroundColor: '#FFFFFF', color: '#344054' }
+                    }
+                    className="col-span-4 border-r border-black/10 p-2.5 space-y-1.5 text-[11px]"
+                  >
+                    <div
+                      style={
+                        branding.sidebarStyle === 'dark'
+                          ? { backgroundColor: previewPrimary, color: previewTextOnPrimary }
+                          : { backgroundColor: previewSoft, color: previewPrimary }
+                      }
+                      className={`px-2 py-1.5 font-semibold ${previewCorner.control}`}
+                    >
+                      Caja
+                    </div>
+                    <div className="px-2 py-1 opacity-75">Inventario</div>
+                    <div className="px-2 py-1 opacity-75">Créditos</div>
+                    <div className="px-2 py-1 opacity-75">Ventas</div>
+                  </div>
+
+                  <div className="col-span-8 p-3 space-y-2.5 bg-[#F6F7F9]">
+                    <div className={`border border-[#E4E7EC] bg-white p-2.5 ${previewCorner.card}`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-[#111827] truncate">
+                          Producto ejemplo
+                        </span>
+                        <span
+                          style={{ color: previewPrimary }}
+                          className="font-mono text-xs font-bold"
+                        >
+                          $250.00
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        style={{ backgroundColor: previewPrimary, color: previewTextOnPrimary }}
+                        className={`mt-2 w-full py-1.5 text-[11px] font-semibold ${previewCorner.control}`}
+                      >
+                        Cobrar en caja
+                      </button>
+                    </div>
+
+                    <div className={`border border-[#E4E7EC] bg-white p-2.5 ${previewCorner.card}`}>
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-[#667085]">
+                        Catálogo público
+                      </p>
+                      <p className="mt-0.5 text-xs font-semibold text-[#111827] truncate">
+                        {previewDisplayName}
+                      </p>
+                      <p className="text-[10px] text-[#667085] truncate">
+                        {branding.tagline || 'Catálogo en línea'}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : section === 'tickets' ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <div className="lg:col-span-7 space-y-5 rounded-xl border border-[#E4E7EC] bg-white p-6">
             <div>
@@ -152,7 +778,7 @@ export const GatewayView: React.FC<GatewayViewProps> = ({
                 Diseño de ticket y mensaje WhatsApp
               </h2>
               <p className="mt-1 text-xs text-[#667085]">
-                Cada negocio/licencia guarda su propio diseño de ticket independiente.
+                Cada negocio guarda su propio diseño de ticket independiente.
               </p>
             </div>
 
@@ -240,7 +866,7 @@ export const GatewayView: React.FC<GatewayViewProps> = ({
                       onClick={() => updateTicket({ paperWidth: w })}
                       className={`flex-1 rounded-lg border px-3 py-2 text-xs font-semibold font-mono transition-colors ${
                         ticket.paperWidth === w
-                          ? 'border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]'
+                          ? 'border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--brand-primary)]'
                           : 'border-[#D0D5DD] bg-white text-[#344054]'
                       }`}
                     >
@@ -278,7 +904,7 @@ export const GatewayView: React.FC<GatewayViewProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs text-[#344054]">
                 {(
                   [
-                    ['showLogoInitials', 'Mostrar iniciales / emblema'],
+                    ['showLogoInitials', 'Mostrar logo / iniciales'],
                     ['showCustomer', 'Mostrar cliente'],
                     ['showCashier', 'Mostrar cajero'],
                     ['showItemsBreakdown', 'Desglose de artículos'],
@@ -293,7 +919,7 @@ export const GatewayView: React.FC<GatewayViewProps> = ({
                       disabled={!canEdit}
                       checked={ticket[key]}
                       onChange={(e) => updateTicket({ [key]: e.target.checked })}
-                      className="h-4 w-4 rounded border-[#D0D5DD] accent-[#0F766E]"
+                      className="h-4 w-4 rounded border-[#D0D5DD] accent-[var(--brand-primary)]"
                     />
                     <span>{label}</span>
                   </label>
@@ -319,6 +945,7 @@ export const GatewayView: React.FC<GatewayViewProps> = ({
                 sale={sampleSale}
                 currency={currency}
                 ticket={ticket}
+                branding={branding}
                 fallbackBusinessName={businessName}
                 printable
               />
@@ -366,7 +993,7 @@ export const GatewayView: React.FC<GatewayViewProps> = ({
                     disabled={!canEdit}
                     checked={draft[field]}
                     onChange={(e) => setDraft({ ...draft, [field]: e.target.checked })}
-                    className="h-4 w-4 rounded accent-[#0F766E]"
+                    className="h-4 w-4 rounded accent-[var(--brand-primary)]"
                   />
                 </label>
               ))}
@@ -405,9 +1032,14 @@ export const GatewayView: React.FC<GatewayViewProps> = ({
           </div>
 
           <div className="rounded-xl border border-[#E4E7EC] bg-white p-6 space-y-4">
-            <h2 className="text-lg font-semibold text-[#111827] font-display">
-              Datos bancarios e impuestos
-            </h2>
+            <div>
+              <h2 className="text-lg font-semibold text-[#111827] font-display">
+                Datos bancarios e impuestos
+              </h2>
+              <p className="mt-1 text-xs text-[#667085]">
+                Si activas <strong>Transferencia bancaria / SPEI</strong>, estos datos aparecerán en tu modo tienda para que tus clientes transfieran y adjunten su comprobante.
+              </p>
+            </div>
             <div>
               <label htmlFor="gw-bank" className="block text-xs font-medium text-[#344054]">Banco</label>
               <input
@@ -448,7 +1080,7 @@ export const GatewayView: React.FC<GatewayViewProps> = ({
                   disabled={!canEdit}
                   checked={draft.taxEnabled}
                   onChange={(e) => setDraft({ ...draft, taxEnabled: e.target.checked })}
-                  className="h-4 w-4 rounded accent-[#0F766E]"
+                  className="h-4 w-4 rounded accent-[var(--brand-primary)]"
                 />
                 IVA por defecto
               </label>

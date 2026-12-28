@@ -15,8 +15,10 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
+  Smartphone,
   Unlock,
 } from 'lucide-react';
+import { PWAInstallButton } from '../components/PWAInstallButton';
 import type { CurrencyCode, Tenant, TenantDatabase, TenantMember } from '../types/pos';
 import { SEED_DATABASES, SEED_TENANTS } from '../data/seedData';
 import {
@@ -31,7 +33,11 @@ import {
   formatShortDate,
   generateLicenseKey,
   getDefaultTicketConfig,
+  getTenantClientUsername,
+  isSuperAdminEmail,
+  normalizeUsername,
   SUPER_ADMIN_EMAIL,
+  SUPER_ADMIN_EMAILS,
 } from '../utils/posMath';
 import { auth, signInWithGoogle, signOutUser, testConnection } from '../lib/firebase';
 import {
@@ -59,7 +65,12 @@ function loadLocal<T>(key: string, fallback: T): T {
   }
 }
 
-function emptyDatabase(businessName: string, ownerEmail: string, ownerUid: string): TenantDatabase {
+function emptyDatabase(
+  businessName: string,
+  ownerEmail: string,
+  ownerUid: string,
+  clientUsername?: string
+): TenantDatabase {
   const now = new Date().toISOString();
   return {
     products: [],
@@ -67,12 +78,14 @@ function emptyDatabase(businessName: string, ownerEmail: string, ownerUid: strin
     sales: [],
     credits: [],
     payments: [],
+    cashClosures: [],
     members: [
       {
         id: `mem-${Date.now()}`,
         uid: ownerUid,
         email: ownerEmail,
-        name: ownerEmail.split('@')[0] || 'Titular',
+        name: ownerEmail.split('@')[0] || 'Administrador',
+        username: clientUsername ? normalizeUsername(clientUsername) : undefined,
         role: 'owner',
         active: true,
         pin: '1234',
@@ -108,6 +121,11 @@ export function AdminApp() {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       if (params.get('autostart') === '1') return 'demo';
+      try {
+        if (localStorage.getItem('kajapos_admin_mode_v1') === 'demo') return 'demo';
+      } catch {
+        // ignore storage errors
+      }
     }
     return 'gate';
   });
@@ -138,6 +156,13 @@ export function AdminApp() {
 
   // Keep demo changes synced with the main POS localStorage keys
   useEffect(() => {
+    if (mode === 'demo') {
+      try {
+        localStorage.setItem('kajapos_admin_mode_v1', 'demo');
+      } catch {
+        // ignore storage errors
+      }
+    }
     if (mode !== 'cloud') {
       try {
         localStorage.setItem(STORAGE_KEY_TENANTS, JSON.stringify(tenants));
@@ -160,7 +185,7 @@ export function AdminApp() {
       setAuthReady(true);
       if (!nextUser) return;
       const email = (nextUser.email || '').toLowerCase();
-      if (email === SUPER_ADMIN_EMAIL.toLowerCase()) {
+      if (isSuperAdminEmail(email)) {
         setAuthError(null);
         try {
           await ensureAdminMarker(nextUser.uid, nextUser.email || email);
@@ -179,7 +204,7 @@ export function AdminApp() {
   // Real-time monitoring subscription for all tenants in Cloud mode
   useEffect(() => {
     if (mode !== 'cloud' || !authReady || !user) return;
-    if ((user.email || '').toLowerCase() !== SUPER_ADMIN_EMAIL.toLowerCase()) return;
+    if (!isSuperAdminEmail(user.email)) return;
 
     setSyncError(null);
     const unsub = subscribeAllTenantsForAdmin(
@@ -225,6 +250,11 @@ export function AdminApp() {
   };
 
   const handleLogout = async () => {
+    try {
+      localStorage.removeItem('kajapos_admin_mode_v1');
+    } catch {
+      // ignore storage errors
+    }
     if (user) {
       await signOutUser();
     }
@@ -264,11 +294,16 @@ export function AdminApp() {
       const id = `neg-${Date.now().toString(36)}-${i}`;
       const name =
         payload.quantity > 1 ? `${payload.businessName} #${i + 1}` : payload.businessName;
+      const clientUsername =
+        payload.quantity > 1
+          ? `${normalizeUsername(payload.clientUsername)}${i + 1}`
+          : normalizeUsername(payload.clientUsername);
       const key = i === 0 && payload.firstKey ? payload.firstKey : generateLicenseKey();
 
       const newTenant: Tenant = {
         id,
         businessName: name,
+        clientUsername,
         licenseKey: key,
         status: 'active',
         plan: payload.plan,
@@ -282,7 +317,7 @@ export function AdminApp() {
         createdAt: nowIso,
         updatedAt: nowIso,
       };
-      const dbInit = emptyDatabase(name, payload.ownerEmail, user?.uid || 'demo-owner');
+      const dbInit = emptyDatabase(name, payload.ownerEmail, user?.uid || 'demo-owner', clientUsername);
       createdTenants.push(newTenant);
       createdDbs[id] = dbInit;
 
@@ -350,6 +385,7 @@ export function AdminApp() {
       Pick<
         Tenant,
         | 'businessName'
+        | 'clientUsername'
         | 'ownerEmail'
         | 'plan'
         | 'currency'
@@ -389,6 +425,7 @@ export function AdminApp() {
       sales: dbData.sales,
       credits: dbData.credits,
       payments: dbData.payments,
+      cashClosures: dbData.cashClosures || [],
       members: dbData.members,
       settings: dbData.settings ?? fallback.settings,
     };
@@ -396,8 +433,7 @@ export function AdminApp() {
 
   // --- Gate / Auth screen ---
   if (mode === 'gate') {
-    const isUnauthorizedUser =
-      user && (user.email || '').toLowerCase() !== SUPER_ADMIN_EMAIL.toLowerCase();
+    const isUnauthorizedUser = Boolean(user && !isSuperAdminEmail(user.email));
 
     return (
       <div className="min-h-screen bg-[#0F172A] flex flex-col justify-center px-4 py-10">
@@ -425,8 +461,8 @@ export function AdminApp() {
                   <p className="text-xs font-semibold">Cuenta sin permiso de administrador</p>
                 </div>
                 <p className="text-xs text-[#7F1D1D]">
-                  Iniciaste sesión como <strong>{user.email}</strong>. Esta página es exclusiva para{' '}
-                  <strong>{SUPER_ADMIN_EMAIL}</strong>.
+                  Iniciaste sesión como <strong>{user?.email}</strong>. Esta página es exclusiva para{' '}
+                  <strong>{SUPER_ADMIN_EMAILS.join(' o ')}</strong>.
                 </p>
                 <button
                   type="button"
@@ -458,7 +494,7 @@ export function AdminApp() {
                 </button>
 
                 <p className="text-[11px] text-center text-[#667085]">
-                  Exclusivo para <span className="font-mono">{SUPER_ADMIN_EMAIL}</span> en modo nube.
+                  Exclusivo para <span className="font-mono">{SUPER_ADMIN_EMAILS.join(' · ')}</span> en modo nube.
                 </p>
               </>
             )}
@@ -469,7 +505,13 @@ export function AdminApp() {
               </p>
             )}
 
-            <div className="border-t border-[#E4E7EC] pt-4 text-center">
+            <div className="border-t border-[#E4E7EC] pt-4 flex flex-wrap items-center justify-between gap-2">
+              <PWAInstallButton
+                compact
+                label="Instalar App Admin"
+                appTitle="Kaja Admin"
+                showHelperFallback
+              />
               <a
                 href="/"
                 className="inline-flex items-center gap-1 text-xs font-semibold text-[#475467] hover:text-[#0F766E]"
@@ -510,6 +552,20 @@ export function AdminApp() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton
+              compact
+              label="Instalar App Admin"
+              appTitle="Kaja Admin"
+              darkSurface
+              showHelperFallback
+            />
+            <a
+              href="/apps.html?modo=admin"
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800 whitespace-nowrap"
+            >
+              <Smartphone className="h-3.5 w-3.5 text-teal-400" />
+              3 Apps / APK
+            </a>
             <a
               href="/"
               className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800 whitespace-nowrap"
@@ -679,7 +735,10 @@ export function AdminApp() {
                               {t.businessName}
                             </p>
                             <p className="text-xs text-[#667085]">
-                              {t.ownerEmail} · {t.maxUsers} usuarios · {t.plan}
+                              <span className="font-mono font-semibold text-[#0F766E]">
+                                @{getTenantClientUsername(t)}
+                              </span>{' '}
+                              · {t.ownerEmail} · {t.maxUsers} usuarios · {t.plan}
                             </p>
                           </button>
                         </td>
@@ -800,7 +859,12 @@ export function AdminApp() {
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <p className="font-semibold text-[#111827] truncate">{t.businessName}</p>
-                        <p className="text-xs text-[#667085] truncate">{t.ownerEmail}</p>
+                        <p className="text-xs text-[#667085] truncate">
+                          <span className="font-mono font-semibold text-[#0F766E]">
+                            @{getTenantClientUsername(t)}
+                          </span>{' '}
+                          · {t.ownerEmail}
+                        </p>
                       </div>
                       <span
                         className={`text-xs font-semibold whitespace-nowrap ${

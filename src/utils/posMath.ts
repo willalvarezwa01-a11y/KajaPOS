@@ -1,4 +1,7 @@
 import type {
+  BrandingCornerStyle,
+  BrandingHeaderStyle,
+  BrandingSidebarStyle,
   CartItem,
   CartTotals,
   CreditAccount,
@@ -6,10 +9,26 @@ import type {
   CurrencyCode,
   Installment,
   LicenseEvaluation,
+  PosBranding,
+  Product,
+  ProductTaxMode,
+  ShippingStatus,
+  ShippingStatusEvent,
   Tenant,
 } from '../types/pos';
 
 export const SUPER_ADMIN_EMAIL = 'codemastermx20@gmail.com';
+export const SUPER_ADMIN_EMAILS = [
+  'codemastermx20@gmail.com',
+  'will.alvarez.wa01@gmail.com',
+] as const;
+
+export function isSuperAdminEmail(email?: string | null): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  return SUPER_ADMIN_EMAILS.some((entry) => entry.toLowerCase() === normalized);
+}
+
 export const LICENSE_KEY_PATTERN = /^KJ-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/;
 
 export const FIELD_LIMITS = {
@@ -54,6 +73,103 @@ export function formatShortDate(iso: string): string {
   }).format(date);
 }
 
+export function resolveProductTax(
+  product: Pick<Product, 'taxMode' | 'taxRate'>,
+  defaultTaxRatePercent: number
+): { mode: ProductTaxMode; ratePercent: number } {
+  const mode: ProductTaxMode =
+    product.taxMode === 'included' || product.taxMode === 'exempt' ? product.taxMode : 'excluded';
+  const rawRate =
+    product.taxRate !== undefined && Number.isFinite(product.taxRate)
+      ? product.taxRate
+      : defaultTaxRatePercent;
+  const ratePercent = mode === 'exempt' ? 0 : Math.max(0, Math.min(rawRate, 50));
+  return { mode, ratePercent };
+}
+
+export function formatProductTaxBadge(
+  product: Pick<Product, 'taxMode' | 'taxRate'>,
+  defaultTaxRatePercent: number
+): string {
+  const { mode, ratePercent } = resolveProductTax(product, defaultTaxRatePercent);
+  if (mode === 'exempt' || ratePercent <= 0) return 'Sin IVA';
+  const rateStr = Number.isInteger(ratePercent) ? String(ratePercent) : ratePercent.toFixed(1);
+  return mode === 'included' ? `IVA incl. ${rateStr}%` : `+IVA ${rateStr}%`;
+}
+
+export function getEffectiveProductStock(product: Product, allProducts: Product[]): number {
+  if (!product.isKit || !product.kitItems || product.kitItems.length === 0) {
+    return Math.max(0, Math.floor(Number(product.stock) || 0));
+  }
+  let minKits = Infinity;
+  for (const item of product.kitItems) {
+    const qtyNeeded = Math.max(1, Math.floor(Number(item.quantity) || 1));
+    const child = allProducts.find((p) => p.id === item.productId && !p.isKit);
+    if (!child) return 0;
+    const avail = Math.floor(Math.max(0, Number(child.stock) || 0) / qtyNeeded);
+    if (avail < minKits) minKits = avail;
+  }
+  return Number.isFinite(minKits) ? Math.max(0, minKits) : 0;
+}
+
+export function getEffectiveProductCost(product: Product, allProducts: Product[]): number {
+  if (!product.isKit || !product.kitItems || product.kitItems.length === 0) {
+    return roundMoney(Math.max(0, Number(product.cost) || 0));
+  }
+  let totalCost = 0;
+  for (const item of product.kitItems) {
+    const qty = Math.max(1, Math.floor(Number(item.quantity) || 1));
+    const child = allProducts.find((p) => p.id === item.productId);
+    if (child) totalCost += child.cost * qty;
+  }
+  return roundMoney(totalCost);
+}
+
+export function getKitIndividualPriceSum(kitItems: Product['kitItems'], allProducts: Product[]): number {
+  if (!kitItems || kitItems.length === 0) return 0;
+  let total = 0;
+  for (const item of kitItems) {
+    const qty = Math.max(1, Math.floor(Number(item.quantity) || 1));
+    const child = allProducts.find((p) => p.id === item.productId);
+    if (child) total += child.price * qty;
+  }
+  return roundMoney(total);
+}
+
+export function formatKitSummary(product: Pick<Product, 'isKit' | 'kitItems'>): string {
+  if (!product.isKit || !product.kitItems || product.kitItems.length === 0) return '';
+  return product.kitItems.map((i) => `${i.quantity}× ${i.name}`).join(' + ');
+}
+
+export function isProductOfferActive(
+  product: Pick<Product, 'price' | 'offerEnabled' | 'offerPrice'>
+): boolean {
+  if (!product.offerEnabled) return false;
+  const regular = Number(product.price);
+  const offer = Number(product.offerPrice);
+  if (!Number.isFinite(regular) || !Number.isFinite(offer)) return false;
+  return offer > 0 && offer < regular;
+}
+
+export function getEffectiveUnitPrice(
+  product: Pick<Product, 'price' | 'offerEnabled' | 'offerPrice'>
+): number {
+  if (isProductOfferActive(product)) {
+    return roundMoney(Number(product.offerPrice));
+  }
+  return roundMoney(Math.max(0, Number(product.price) || 0));
+}
+
+export function getOfferDiscountPercent(
+  product: Pick<Product, 'price' | 'offerEnabled' | 'offerPrice'>
+): number {
+  if (!isProductOfferActive(product)) return 0;
+  const regular = Number(product.price);
+  const offer = Number(product.offerPrice);
+  if (regular <= 0) return 0;
+  return Math.max(1, Math.min(99, Math.round(((regular - offer) / regular) * 100)));
+}
+
 export function calculateCartTotals(
   items: CartItem[],
   discountAmount: number,
@@ -61,20 +177,61 @@ export function calculateCartTotals(
   taxRatePercent: number
 ): CartTotals {
   const subtotal = roundMoney(
-    items.reduce((sum, item) => sum + item.product.price * item.quantity, 0)
+    items.reduce((sum, item) => sum + getEffectiveUnitPrice(item.product) * item.quantity, 0)
   );
   const clampedDiscount = roundMoney(Math.max(0, Math.min(discountAmount || 0, subtotal)));
-  const taxableBase = roundMoney(Math.max(0, subtotal - clampedDiscount));
-  const rate = taxEnabled ? Math.max(0, Math.min(taxRatePercent, 50)) / 100 : 0;
-  const tax = roundMoney(taxableBase * rate);
-  const total = roundMoney(taxableBase + tax);
+  const netAfterDiscount = roundMoney(Math.max(0, subtotal - clampedDiscount));
   const itemCount = items.reduce((sum, item) => sum + item.quantity, 0);
+
+  let remainingDiscount = clampedDiscount;
+  let taxableBase = 0;
+  let taxAdded = 0;
+  let taxIncluded = 0;
+
+  items.forEach((item, idx) => {
+    const lineGross = roundMoney(getEffectiveUnitPrice(item.product) * item.quantity);
+    let lineDiscount = 0;
+    if (subtotal > 0 && clampedDiscount > 0) {
+      if (idx === items.length - 1) {
+        lineDiscount = roundMoney(Math.min(remainingDiscount, lineGross));
+      } else {
+        lineDiscount = roundMoney((lineGross / subtotal) * clampedDiscount);
+        lineDiscount = Math.min(lineDiscount, remainingDiscount, lineGross);
+      }
+      remainingDiscount = roundMoney(Math.max(0, remainingDiscount - lineDiscount));
+    }
+
+    const lineAmount = roundMoney(Math.max(0, lineGross - lineDiscount));
+    const { mode, ratePercent } = resolveProductTax(item.product, taxRatePercent);
+    const rate = taxEnabled ? ratePercent / 100 : 0;
+
+    if (mode === 'exempt' || rate <= 0) {
+      taxableBase += lineAmount;
+    } else if (mode === 'included') {
+      const base = roundMoney(lineAmount / (1 + rate));
+      const embedded = roundMoney(lineAmount - base);
+      taxableBase += base;
+      taxIncluded += embedded;
+    } else {
+      const added = roundMoney(lineAmount * rate);
+      taxableBase += lineAmount;
+      taxAdded += added;
+    }
+  });
+
+  taxableBase = roundMoney(taxableBase);
+  taxAdded = roundMoney(taxAdded);
+  taxIncluded = roundMoney(taxIncluded);
+  const tax = roundMoney(taxAdded + taxIncluded);
+  const total = roundMoney(netAfterDiscount + taxAdded);
 
   return {
     subtotal,
     discount: clampedDiscount,
     taxableBase,
     tax,
+    taxAdded,
+    taxIncluded,
     total,
     itemCount,
   };
@@ -459,7 +616,15 @@ export function formatSaleTicketWhatsApp(
   if (ticket.showItemsBreakdown) {
     if (sale.items && sale.items.length > 0) {
       for (const item of sale.items) {
-        lines.push(`${item.quantity}x ${item.name} — ${formatCurrency(item.lineTotal, currency)}`);
+        const hasOffer =
+          item.originalUnitPrice !== undefined && item.originalUnitPrice > item.unitPrice;
+        const offerSuffix = hasOffer
+          ? ` (${item.offerLabel || 'Oferta'} · antes ${formatCurrency(item.originalUnitPrice!, currency)})`
+          : '';
+        lines.push(`${item.quantity}x ${item.name}${offerSuffix} — ${formatCurrency(item.lineTotal, currency)}`);
+        if (item.description?.trim()) {
+          lines.push(`   _${item.description.trim().slice(0, 180)}_`);
+        }
       }
     } else if (sale.itemsSummary) {
       lines.push(sale.itemsSummary);
@@ -486,6 +651,16 @@ export function formatSaleTicketWhatsApp(
         lines.push(`Cambio: ${formatCurrency(sale.changeDue ?? 0, currency)}`);
       }
     }
+  }
+
+  if (sale.fulfillmentType === 'pedido') {
+    const statusMeta = getShippingStatusMeta(sale.shippingStatus);
+    lines.push('------------------------------');
+    lines.push(`Modalidad: *Por pedido / Envío*`);
+    lines.push(`Estado envío: *${statusMeta.label}*`);
+    if (sale.shippingCarrier?.trim()) lines.push(`Paquetería: ${sale.shippingCarrier.trim()}`);
+    if (sale.trackingNumber?.trim()) lines.push(`Guía: ${sale.trackingNumber.trim()}`);
+    if (sale.estimatedDelivery?.trim()) lines.push(`Entrega est.: ${sale.estimatedDelivery.trim()}`);
   }
 
   if (ticket.showThankYou && ticket.footerMessage.trim()) {
@@ -643,6 +818,7 @@ export function filterTenantsForAdmin(
       if (!q) return true;
       return (
         t.businessName.toLowerCase().includes(q) ||
+        (t.clientUsername || '').toLowerCase().includes(q) ||
         t.ownerEmail.toLowerCase().includes(q) ||
         t.licenseKey.toLowerCase().includes(q) ||
         (t.notes || '').toLowerCase().includes(q)
@@ -655,6 +831,25 @@ export function filterTenantsForAdmin(
     });
 }
 
+export function suggestClientUsername(businessName: string): string {
+  return businessName
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .slice(0, 24);
+}
+
+export function getTenantClientUsername(
+  tenant: Pick<Tenant, 'clientUsername' | 'businessName' | 'id'>
+): string {
+  if (tenant.clientUsername && normalizeUsername(tenant.clientUsername)) {
+    return normalizeUsername(tenant.clientUsername);
+  }
+  const fromName = suggestClientUsername(tenant.businessName);
+  return fromName || normalizeUsername(tenant.id) || 'cliente';
+}
+
 export function formatLicenseDeliveryWhatsApp(
   tenant: Tenant,
   posUrl?: string
@@ -665,12 +860,14 @@ export function formatLicenseDeliveryWhatsApp(
       : tenant.plan === 'anual'
       ? `Anual (vence ${formatShortDate(tenant.expiresAt)})`
       : `Mensual (vence ${formatShortDate(tenant.expiresAt)})`;
+  const clientUser = getTenantClientUsername(tenant);
   const lines = [
-    '*Licencia KajaPOS*',
+    '*Acceso KajaPOS*',
     `Negocio: *${tenant.businessName}*`,
-    `Clave de acceso: *${tenant.licenseKey}*`,
+    `Usuario Admin: *@${clientUser}*`,
+    `Código de acceso: *${tenant.licenseKey}*`,
     `Plan: ${planText}`,
-    `Usuarios permitidos: ${tenant.maxUsers}`,
+    `Usuarios incluidos: 1 Admin + ${Math.max(0, tenant.maxUsers - 1)} cajeros`,
     `Cuota: ${formatCurrency(tenant.monthlyFee, tenant.currency)}`,
     `Correo titular: ${tenant.ownerEmail}`,
   ];
@@ -679,7 +876,7 @@ export function formatLicenseDeliveryWhatsApp(
     lines.push(`Ingresa a tu caja aquí: ${posUrl.trim()}`);
   }
   lines.push('');
-  lines.push('Conserva esta clave para activar o recuperar tu acceso.');
+  lines.push('Entra primero con tu usuario y luego ingresa tu código de acceso. Tu sesión quedará iniciada en el dispositivo.');
   return lines.join('\n');
 }
 
@@ -690,9 +887,9 @@ export function formatLicenseExpiryReminderWhatsApp(
   const ev = evaluateLicenseStatus(tenant, now);
   const statusLine = !ev.usable
     ? ev.reason === 'suspended'
-      ? 'Actualmente tu licencia se encuentra cerrada temporalmente.'
-      : 'Tu licencia se encuentra vencida.'
-    : `Tu licencia vence en ${ev.daysLeft ?? 0} día(s) (${formatShortDate(tenant.expiresAt)}).`;
+      ? 'Actualmente tu cuenta se encuentra pausada temporalmente.'
+      : 'Tu suscripción se encuentra vencida.'
+    : `Tu suscripción vence en ${ev.daysLeft ?? 0} día(s) (${formatShortDate(tenant.expiresAt)}).`;
 
   return [
     `Hola, te escribimos de *KajaPOS* respecto a *${tenant.businessName}*.`,
@@ -717,6 +914,7 @@ export function buildLicensesCsv(tenants: Tenant[], now: Date = new Date()): str
   const header = [
     'ID',
     'Negocio',
+    'UsuarioAcceso',
     'Titular',
     'Clave',
     'Estado',
@@ -732,6 +930,7 @@ export function buildLicensesCsv(tenants: Tenant[], now: Date = new Date()): str
     return [
       escapeCsvCell(t.id),
       escapeCsvCell(t.businessName),
+      escapeCsvCell(getTenantClientUsername(t)),
       escapeCsvCell(t.ownerEmail),
       escapeCsvCell(t.licenseKey),
       escapeCsvCell(ev.label),
@@ -746,35 +945,276 @@ export function buildLicensesCsv(tenants: Tenant[], now: Date = new Date()): str
   return [header, ...rows].join('\n');
 }
 
+export const BRAND_THEME_PRESETS: {
+  id: string;
+  label: string;
+  primaryColor: string;
+  accentColor: string;
+}[] = [
+  { id: 'emerald', label: 'Esmeralda', primaryColor: '#0F766E', accentColor: '#0D9488' },
+  { id: 'indigo', label: 'Azul Índigo', primaryColor: '#1D4ED8', accentColor: '#2563EB' },
+  { id: 'terracotta', label: 'Terracota', primaryColor: '#C2410C', accentColor: '#EA580C' },
+  { id: 'violet', label: 'Morado', primaryColor: '#6D28D9', accentColor: '#7C3AED' },
+  { id: 'slate', label: 'Grafito', primaryColor: '#111827', accentColor: '#334155' },
+  { id: 'wine', label: 'Vino', primaryColor: '#9F1239', accentColor: '#BE123C' },
+];
+
+export function sanitizeHexColor(hex?: string, fallback = '#0F766E'): string {
+  const clean = (hex || '').trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(clean)) return clean.toUpperCase();
+  if (/^#[0-9a-fA-F]{3}$/.test(clean)) {
+    const [, r, g, b] = clean;
+    return `#${r}${r}${g}${g}${b}${b}`.toUpperCase();
+  }
+  return fallback;
+}
+
+function parseHexRgb(hex: string): [number, number, number] {
+  const safe = sanitizeHexColor(hex);
+  const r = parseInt(safe.slice(1, 3), 16);
+  const g = parseInt(safe.slice(3, 5), 16);
+  const b = parseInt(safe.slice(5, 7), 16);
+  return [r, g, b];
+}
+
+export function getContrastTextColor(hex: string): '#111827' | '#FFFFFF' {
+  const [r, g, b] = parseHexRgb(hex);
+  const toLinear = (c: number) => {
+    const v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  const lum = 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+  return lum > 0.36 ? '#111827' : '#FFFFFF';
+}
+
+export function hexToRgba(hex: string, alpha: number): string {
+  const [r, g, b] = parseHexRgb(hex);
+  const a = Math.min(1, Math.max(0, alpha));
+  return `rgba(${r}, ${g}, ${b}, ${a})`;
+}
+
+export function darkenHex(hex: string, amount = 0.14): string {
+  const [r, g, b] = parseHexRgb(hex);
+  const factor = Math.max(0, Math.min(1, 1 - amount));
+  const toHex = (n: number) => Math.round(n * factor).toString(16).padStart(2, '0');
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`.toUpperCase();
+}
+
+export function getDefaultBrandingConfig(businessName: string): PosBranding {
+  return {
+    brandName: (businessName || 'Mi Negocio').trim(),
+    tagline: 'Catálogo en línea y atención directa por WhatsApp',
+    logoUrl: undefined,
+    primaryColor: '#0F766E',
+    accentColor: '#0D9488',
+    headerStyle: 'light',
+    sidebarStyle: 'light',
+    cornerStyle: 'medium',
+    density: 'comfortable',
+    showLogoInPos: true,
+    showLogoInCatalog: true,
+    showLogoInTicket: true,
+    welcomeMessage: '',
+    socialInstagram: '',
+    socialFacebook: '',
+  };
+}
+
+export function resolveBrandingConfig(
+  businessName: string,
+  partial?: Partial<PosBranding>,
+  ticketFallback?: Partial<import('../types/pos').TicketCustomization>
+): PosBranding {
+  const base = getDefaultBrandingConfig(businessName);
+  const fallbackName = (ticketFallback?.businessName || businessName || base.brandName || 'Mi Negocio').trim();
+  if (!partial) {
+    return {
+      ...base,
+      brandName: fallbackName,
+      tagline: (ticketFallback?.headerLine || base.tagline || '').trim().slice(0, 160),
+    };
+  }
+  const primaryColor = sanitizeHexColor(partial.primaryColor, base.primaryColor);
+  const accentColor = sanitizeHexColor(partial.accentColor, darkenHex(primaryColor, -0.05));
+  const headerStyle: BrandingHeaderStyle =
+    partial.headerStyle === 'dark' || partial.headerStyle === 'brand' ? partial.headerStyle : 'light';
+  const sidebarStyle: BrandingSidebarStyle =
+    partial.sidebarStyle === 'dark' || partial.sidebarStyle === 'tinted' ? partial.sidebarStyle : 'light';
+  const cornerStyle: BrandingCornerStyle =
+    partial.cornerStyle === 'sharp' || partial.cornerStyle === 'soft' ? partial.cornerStyle : 'medium';
+
+  return {
+    ...base,
+    ...partial,
+    brandName: (partial.brandName ?? fallbackName).trim() || fallbackName,
+    tagline: (partial.tagline ?? ticketFallback?.headerLine ?? base.tagline ?? '').trim().slice(0, 160),
+    logoUrl: partial.logoUrl?.trim() ? partial.logoUrl.trim().slice(0, 80000) : undefined,
+    primaryColor,
+    accentColor,
+    headerStyle,
+    sidebarStyle,
+    cornerStyle,
+    density: partial.density === 'compact' ? 'compact' : 'comfortable',
+    showLogoInPos: partial.showLogoInPos !== false,
+    showLogoInCatalog: partial.showLogoInCatalog !== false,
+    showLogoInTicket: partial.showLogoInTicket !== false,
+    welcomeMessage: (partial.welcomeMessage || '').trim().slice(0, 180),
+    socialInstagram: (partial.socialInstagram || '').trim().slice(0, 120),
+    socialFacebook: (partial.socialFacebook || '').trim().slice(0, 160),
+  };
+}
+
+export function buildBrandCssVars(branding: PosBranding): Record<string, string> {
+  const primary = sanitizeHexColor(branding.primaryColor);
+  const accent = sanitizeHexColor(branding.accentColor, primary);
+  return {
+    '--brand-primary': primary,
+    '--brand-primary-hover': darkenHex(primary, 0.14),
+    '--brand-primary-text': getContrastTextColor(primary),
+    '--brand-accent': accent,
+    '--brand-soft': hexToRgba(primary, 0.09),
+    '--brand-soft-border': hexToRgba(primary, 0.28),
+  };
+}
+
+export function getBrandCornerClasses(cornerStyle?: BrandingCornerStyle): {
+  card: string;
+  control: string;
+  badge: string;
+} {
+  if (cornerStyle === 'sharp') {
+    return { card: 'rounded-md', control: 'rounded', badge: 'rounded-sm' };
+  }
+  if (cornerStyle === 'soft') {
+    return { card: 'rounded-2xl', control: 'rounded-xl', badge: 'rounded-lg' };
+  }
+  return { card: 'rounded-xl', control: 'rounded-lg', badge: 'rounded-md' };
+}
+
+export const MAX_PRODUCT_IMAGES = 5;
+
+export function getProductImages(
+  product: Pick<import('../types/pos').Product, 'imageUrl' | 'images'> | Pick<import('../types/pos').PublicCatalogProduct, 'imageUrl' | 'images'>
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const candidates = [
+    ...(Array.isArray(product.images) ? product.images : []),
+    ...(product.imageUrl ? [product.imageUrl] : []),
+  ];
+  for (const raw of candidates) {
+    const clean = typeof raw === 'string' ? raw.trim() : '';
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= MAX_PRODUCT_IMAGES) break;
+  }
+  return out;
+}
+
 export function buildPublicCatalogSnapshot(
   tenant: Pick<Tenant, 'id' | 'businessName' | 'currency' | 'status'>,
   products: import('../types/pos').Product[],
   settings?: Partial<import('../types/pos').PaymentSettings>
 ): import('../types/pos').PublicCatalog {
   const ticket = resolveTicketConfig(tenant.businessName, settings?.ticket);
-  const publicProducts: import('../types/pos').PublicCatalogProduct[] = products
-    .filter((p) => p.active !== false)
-    .slice(0, 150)
-    .map((p) => ({
+  const branding = resolveBrandingConfig(tenant.businessName, settings?.branding, settings?.ticket);
+  let imageBudgetBytes = 650000;
+  const activeProducts = products.filter((p) => p.active !== false).slice(0, 150);
+
+  const allocateImage = (raw: string): string | undefined => {
+    if (!raw) return undefined;
+    if (raw.startsWith('data:image/')) {
+      if (raw.length <= 65000 && imageBudgetBytes >= raw.length) {
+        imageBudgetBytes -= raw.length;
+        return raw;
+      }
+      return undefined;
+    }
+    return raw.slice(0, 500);
+  };
+
+  // Pass 1: allocate at least one main image per product so gallery images don't starve later items
+  const collectedImages: string[][] = activeProducts.map((p) => {
+    const all = getProductImages(p);
+    if (all.length === 0) return [];
+    const primary = allocateImage(all[0]);
+    return primary ? [primary] : [];
+  });
+
+  // Pass 2: allocate secondary gallery photos while doc budget remains
+  activeProducts.forEach((p, idx) => {
+    const all = getProductImages(p);
+    for (let i = 1; i < all.length; i++) {
+      const extra = allocateImage(all[i]);
+      if (extra) collectedImages[idx].push(extra);
+    }
+  });
+
+  const publicProducts: import('../types/pos').PublicCatalogProduct[] = activeProducts.map((p, idx) => {
+    const imgs = collectedImages[idx];
+    const desc = p.description?.trim().slice(0, 600);
+    const hasOffer = isProductOfferActive(p);
+    const cleanOfferLabel = p.offerLabel?.trim().slice(0, 40);
+    return {
       id: p.id,
       name: p.name.slice(0, 100),
       sku: (p.sku || '').slice(0, 40),
       category: (p.category || 'General').slice(0, 40),
       price: roundMoney(Math.max(0, Number(p.price) || 0)),
-      stock: Math.max(0, Math.floor(Number(p.stock) || 0)),
-      ...(p.imageUrl ? { imageUrl: p.imageUrl.slice(0, 300) } : {}),
-    }));
+      stock: getEffectiveProductStock(p, products),
+      ...(imgs[0] ? { imageUrl: imgs[0] } : {}),
+      ...(imgs.length > 0 ? { images: imgs } : {}),
+      ...(desc ? { description: desc } : {}),
+      ...(p.taxMode ? { taxMode: p.taxMode } : {}),
+      ...(p.taxRate !== undefined ? { taxRate: p.taxRate } : {}),
+      ...(hasOffer
+        ? {
+            offerEnabled: true,
+            offerPrice: roundMoney(Number(p.offerPrice)),
+            ...(cleanOfferLabel ? { offerLabel: cleanOfferLabel } : {}),
+          }
+        : {}),
+      ...(p.isBackorder ? { isBackorder: true } : {}),
+      ...(p.isBackorder && p.leadTime?.trim() ? { leadTime: p.leadTime.trim().slice(0, 60) } : {}),
+    };
+  });
+
+  const safeLogoUrl =
+    branding.showLogoInCatalog && branding.logoUrl && branding.logoUrl.length <= 80000
+      ? branding.logoUrl
+      : undefined;
+
+  const hasTransferEnabled = Boolean(settings?.enableTransfer);
+  const cleanTransferBank = settings?.bankName?.trim().slice(0, 60);
+  const cleanTransferAccount = settings?.bankAccount?.trim().slice(0, 40);
+  const cleanTransferBeneficiary = settings?.beneficiary?.trim().slice(0, 100);
 
   return {
     id: tenant.id,
-    businessName: ticket.businessName,
-    tagline: (ticket.headerLine || 'Catálogo en línea · Pedidos directos por WhatsApp').slice(0, 200),
+    businessName: (branding.brandName || ticket.businessName).slice(0, 100),
+    tagline: (branding.tagline || ticket.headerLine || 'Catálogo en línea · Pedidos directos por WhatsApp').slice(0, 200),
     contactPhone: (ticket.contactPhone || '').slice(0, 30),
     whatsappCountryCode: ticket.whatsappCountryCode || '52',
     currency: tenant.currency,
     ...(settings?.enableMercadoPago && settings?.mercadoPagoLink?.trim()
       ? { mercadoPagoLink: settings.mercadoPagoLink.trim().slice(0, 240) }
       : {}),
+    ...(hasTransferEnabled
+      ? {
+          enableTransfer: true,
+          ...(cleanTransferBank ? { transferBank: cleanTransferBank } : {}),
+          ...(cleanTransferAccount ? { transferAccount: cleanTransferAccount } : {}),
+          ...(cleanTransferBeneficiary ? { transferBeneficiary: cleanTransferBeneficiary } : {}),
+        }
+      : {}),
+    ...(safeLogoUrl ? { logoUrl: safeLogoUrl } : {}),
+    primaryColor: branding.primaryColor,
+    ...(branding.accentColor ? { accentColor: branding.accentColor } : {}),
+    headerStyle: branding.headerStyle,
+    cornerStyle: branding.cornerStyle,
+    ...(branding.socialInstagram ? { socialInstagram: branding.socialInstagram } : {}),
+    ...(branding.socialFacebook ? { socialFacebook: branding.socialFacebook } : {}),
     enabled: tenant.status === 'active',
     products: publicProducts,
     updatedAt: new Date().toISOString(),
@@ -783,9 +1223,13 @@ export function buildPublicCatalogSnapshot(
 
 export function buildCatalogShareUrl(baseOrigin: string, basePath: string, tenantId: string): string {
   const cleanOrigin = baseOrigin.replace(/\/+$/, '');
-  const cleanPath = basePath.replace(/\/(index\.html|admin\.html|catalogo\.html)?$/, '').replace(/\/+$/, '');
+  const cleanPath = basePath.replace(/\/(index\.html|admin\.html|catalogo\.html|demo\.html)?$/, '').replace(/\/+$/, '');
   const prefix = cleanPath ? `${cleanOrigin}${cleanPath}` : cleanOrigin;
   return `${prefix}/catalogo.html?negocio=${encodeURIComponent(tenantId)}`;
+}
+
+export function buildOrderToPosUrl(baseOrigin: string, basePath: string, tenantId: string): string {
+  return `${buildCatalogShareUrl(baseOrigin, basePath, tenantId)}&modo=caja`;
 }
 
 export function formatCatalogOrderWhatsApp(
@@ -800,9 +1244,11 @@ export function formatCatalogOrderWhatsApp(
   ];
   let total = 0;
   for (const item of items) {
-    const lineTotal = roundMoney(item.product.price * item.quantity);
+    const unit = getEffectiveUnitPrice(item.product);
+    const lineTotal = roundMoney(unit * item.quantity);
     total = roundMoney(total + lineTotal);
-    lines.push(`• ${item.quantity}x ${item.product.name} (${formatCurrency(lineTotal, catalog.currency)})`);
+    const tag = isProductOfferActive(item.product) ? ` [${item.product.offerLabel || 'Oferta'}]` : '';
+    lines.push(`• ${item.quantity}x ${item.product.name}${tag} (${formatCurrency(lineTotal, catalog.currency)})`);
   }
   lines.push('');
   lines.push(`*Total estimado: ${formatCurrency(total, catalog.currency)}*`);
@@ -819,9 +1265,13 @@ export function formatCatalogProductInquiryWhatsApp(
   catalog: Pick<import('../types/pos').PublicCatalog, 'businessName' | 'currency'>,
   product: import('../types/pos').PublicCatalogProduct
 ): string {
+  const unit = getEffectiveUnitPrice(product);
+  const offerNote = isProductOfferActive(product)
+    ? ` (antes ${formatCurrency(product.price, catalog.currency)})`
+    : '';
   return [
     `Hola *${catalog.businessName}*, vi este producto en tu catálogo:`,
-    `*${product.name}* (${product.sku}) — ${formatCurrency(product.price, catalog.currency)}`,
+    `*${product.name}* (${product.sku}) — ${formatCurrency(unit, catalog.currency)}${offerNote}`,
     '¿Me confirmas disponibilidad?',
   ].join('\n');
 }
@@ -846,9 +1296,11 @@ export function buildFacebookCatalogCsv(
 
   const cleanOrigin = originUrl.replace(/\/+$/, '');
   const rows = catalog.products.map((p) => {
-    const availability = p.stock > 0 ? 'in stock' : 'out of stock';
-    const price = `${p.price.toFixed(2)} ${catalog.currency}`;
-    const desc = `${p.name} · Categoría: ${p.category} · SKU: ${p.sku}. Disponible en ${catalog.businessName}.`;
+    const availability = p.stock > 0 || p.isBackorder ? 'in stock' : 'out of stock';
+    const price = `${getEffectiveUnitPrice(p).toFixed(2)} ${catalog.currency}`;
+    const desc = p.description?.trim()
+      ? `${p.description.trim()} · ${catalog.businessName}`
+      : `${p.name} · Categoría: ${p.category} · SKU: ${p.sku}. Disponible en ${catalog.businessName}.`;
     const imageLink = p.imageUrl
       ? p.imageUrl.startsWith('http')
         ? p.imageUrl
@@ -870,6 +1322,452 @@ export function buildFacebookCatalogCsv(
   });
 
   return [header, ...rows].join('\n');
+}
+
+export function normalizeUsername(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, '');
+}
+
+export function generateSalt(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(12);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return `${Date.now().toString(16)}${Math.random().toString(16).slice(2, 10)}`;
+}
+
+export async function hashSubUserPassword(salt: string, username: string, password: string): Promise<string> {
+  const input = `${salt}:${normalizeUsername(username)}:${password}`;
+  if (typeof crypto !== 'undefined' && crypto.subtle && typeof TextEncoder !== 'undefined') {
+    const encoded = new TextEncoder().encode(input);
+    const digest = await crypto.subtle.digest('SHA-256', encoded);
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  // Fallback FNV-1a hex if crypto.subtle is unavailable in an insecure context
+  let h1 = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    h1 ^= input.charCodeAt(i);
+    h1 = Math.imul(h1, 0x01000193);
+  }
+  return (h1 >>> 0).toString(16).padStart(8, '0');
+}
+
+export function normalizeCustomerPhone(raw: string): string {
+  const digits = (raw || '').replace(/\D/g, '');
+  if (digits.length >= 10) return digits.slice(-10);
+  if (digits.length >= 7) return digits;
+  return normalizeUsername(raw);
+}
+
+export async function sha256Hex(input: string): Promise<string> {
+  if (typeof crypto !== 'undefined' && crypto.subtle && typeof TextEncoder !== 'undefined') {
+    const encoded = new TextEncoder().encode(input);
+    const digest = await crypto.subtle.digest('SHA-256', encoded);
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  // Deterministic 64-char hex fallback if crypto.subtle is unavailable
+  let out = '';
+  for (let seed = 0; seed < 8; seed++) {
+    let h = 0x811c9dc5 ^ (seed * 0x9e3779b9);
+    for (let i = 0; i < input.length; i++) {
+      h ^= input.charCodeAt(i) + seed;
+      h = Math.imul(h, 0x01000193);
+    }
+    out += (h >>> 0).toString(16).padStart(8, '0');
+  }
+  return out;
+}
+
+export async function deriveCustomerCredentialIds(
+  tenantId: string,
+  phone: string,
+  salt: string,
+  password: string
+): Promise<{ cleanPhone: string; phoneHash: string; accountId: string }> {
+  const cleanPhone = normalizeCustomerPhone(phone);
+  const phoneHash = (await sha256Hex(`${tenantId}:phone:${cleanPhone}`)).slice(0, 40);
+  const secretDigest = await sha256Hex(`${tenantId}:vault:${phoneHash}:${salt}:${password}`);
+  const accountId = `cust-${secretDigest.slice(0, 44)}`;
+  return { cleanPhone, phoneHash, accountId };
+}
+
+export interface ShiftSummary {
+  shiftSales: import('../types/pos').Sale[];
+  salesCount: number;
+  cashSales: number;
+  cardSales: number;
+  transferSales: number;
+  creditSales: number;
+  totalSales: number;
+  expectedCash: number;
+}
+
+export function computeShiftSummary(
+  sales: import('../types/pos').Sale[],
+  lastClosedAt: string | null,
+  openingFloat: number
+): ShiftSummary {
+  const cutoff = lastClosedAt ? new Date(lastClosedAt).getTime() : 0;
+  const shiftSales = sales.filter((s) => {
+    if (s.status === 'cancelada') return false;
+    if (!cutoff) return true;
+    return new Date(s.createdAt).getTime() > cutoff;
+  });
+
+  let cashSales = 0;
+  let cardSales = 0;
+  let transferSales = 0;
+  let creditSales = 0;
+  for (const s of shiftSales) {
+    if (s.paymentMethod === 'efectivo') cashSales += s.total;
+    else if (s.paymentMethod === 'tarjeta' || s.paymentMethod === 'pasarela') cardSales += s.total;
+    else if (s.paymentMethod === 'transferencia') transferSales += s.total;
+    else if (s.paymentMethod === 'credito') creditSales += s.total;
+  }
+
+  cashSales = roundMoney(cashSales);
+  cardSales = roundMoney(cardSales);
+  transferSales = roundMoney(transferSales);
+  creditSales = roundMoney(creditSales);
+  const totalSales = roundMoney(cashSales + cardSales + transferSales + creditSales);
+  const safeFloat = roundMoney(Math.max(0, Number.isFinite(openingFloat) ? openingFloat : 0));
+
+  return {
+    shiftSales,
+    salesCount: shiftSales.length,
+    cashSales,
+    cardSales,
+    transferSales,
+    creditSales,
+    totalSales,
+    expectedCash: roundMoney(safeFloat + cashSales),
+  };
+}
+
+export function formatCashClosureWhatsApp(
+  closure: import('../types/pos').CashClosure,
+  currency: CurrencyCode,
+  businessName: string
+): string {
+  const diffLabel =
+    closure.difference === 0
+      ? 'Cuadrada exacta'
+      : closure.difference > 0
+      ? `Sobrante +${formatCurrency(closure.difference, currency)}`
+      : `Faltante ${formatCurrency(closure.difference, currency)}`;
+
+  return [
+    `*CORTE DE CAJA — ${businessName}*`,
+    `Folio: ${closure.folio}`,
+    `Fecha: ${formatShortDate(closure.closedAt)}`,
+    `Cerrado por: ${closure.closedByName} (@${closure.closedByUsername})`,
+    '--------------------',
+    `Ventas en el turno: ${closure.salesCount}`,
+    `Efectivo: ${formatCurrency(closure.cashSales, currency)}`,
+    `Tarjeta / Pasarela: ${formatCurrency(closure.cardSales, currency)}`,
+    `Transferencia: ${formatCurrency(closure.transferSales, currency)}`,
+    `Crédito: ${formatCurrency(closure.creditSales, currency)}`,
+    `Total vendido: ${formatCurrency(closure.totalSales, currency)}`,
+    '--------------------',
+    `Fondo inicial: ${formatCurrency(closure.openingFloat, currency)}`,
+    `Efectivo esperado: ${formatCurrency(closure.expectedCash, currency)}`,
+    `Efectivo contado: ${formatCurrency(closure.countedCash, currency)}`,
+    `Diferencia: ${diffLabel}`,
+    closure.notes ? `Notas: ${closure.notes}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export const SHIPPING_STATUS_OPTIONS: {
+  id: ShippingStatus;
+  label: string;
+  shortLabel: string;
+  toneClass: string;
+  dotClass: string;
+  description: string;
+}[] = [
+  {
+    id: 'por_pedir',
+    label: 'Por pedir',
+    shortLabel: 'Por pedir',
+    toneClass: 'bg-[#FEF3C7] text-[#92400E] border-[#FDE68A]',
+    dotClass: 'bg-[#D97706]',
+    description: 'Pendiente de solicitar o preparar',
+  },
+  {
+    id: 'solicitado',
+    label: 'Pedido al proveedor',
+    shortLabel: 'Solicitado',
+    toneClass: 'bg-[#E0F2FE] text-[#075985] border-[#BAE6FD]',
+    dotClass: 'bg-[#0284C7]',
+    description: 'Ya se solicitó al proveedor',
+  },
+  {
+    id: 'en_transito',
+    label: 'En tránsito',
+    shortLabel: 'En tránsito',
+    toneClass: 'bg-[#EDE9FE] text-[#5B21B6] border-[#DDD6FE]',
+    dotClass: 'bg-[#7C3AED]',
+    description: 'En camino hacia tienda o cliente',
+  },
+  {
+    id: 'listo',
+    label: 'Listo para entregar',
+    shortLabel: 'Listo',
+    toneClass: 'bg-[#CCFBF1] text-[#115E59] border-[#99F6E4]',
+    dotClass: 'bg-[#0F766E]',
+    description: 'Disponible para entrega o recolección',
+  },
+  {
+    id: 'entregado',
+    label: 'Entregado',
+    shortLabel: 'Entregado',
+    toneClass: 'bg-[#DCFCE7] text-[#166534] border-[#BBF7D0]',
+    dotClass: 'bg-[#16A34A]',
+    description: 'Pedido entregado al cliente',
+  },
+  {
+    id: 'cancelado',
+    label: 'Cancelado',
+    shortLabel: 'Cancelado',
+    toneClass: 'bg-[#FEE2E2] text-[#991B1B] border-[#FECACA]',
+    dotClass: 'bg-[#DC2626]',
+    description: 'Envío o pedido cancelado',
+  },
+];
+
+export function getShippingStatusMeta(status?: ShippingStatus) {
+  return (
+    SHIPPING_STATUS_OPTIONS.find((opt) => opt.id === status) ||
+    SHIPPING_STATUS_OPTIONS[0]
+  );
+}
+
+export function formatShippingUpdateWhatsApp(
+  sale: import('../types/pos').Sale,
+  currency: CurrencyCode,
+  businessName: string
+): string {
+  const meta = getShippingStatusMeta(sale.shippingStatus);
+  const lines: string[] = [
+    `Hola ${sale.customerName}, te actualizamos tu pedido en *${businessName}*:`,
+    '',
+    `Folio: *${sale.folio}*`,
+    `Estado actual: *${meta.label}*`,
+  ];
+  if (sale.shippingCarrier?.trim()) lines.push(`Paquetería / envío: ${sale.shippingCarrier.trim()}`);
+  if (sale.trackingNumber?.trim()) lines.push(`No. de guía: *${sale.trackingNumber.trim()}*`);
+  if (sale.estimatedDelivery?.trim()) lines.push(`Entrega estimada: ${sale.estimatedDelivery.trim()}`);
+  if (sale.itemsSummary?.trim()) lines.push(`Artículos: ${sale.itemsSummary.trim()}`);
+  lines.push(`Total: ${formatCurrency(sale.total, currency)}`);
+  if (sale.shippingNotes?.trim()) {
+    lines.push('');
+    lines.push(`Nota: ${sale.shippingNotes.trim()}`);
+  }
+  lines.push('');
+  lines.push('Cualquier duda, quedamos al pendiente.');
+  return lines.join('\n');
+}
+
+export function appendShippingStatusHistory(
+  existing: ShippingStatusEvent[] | undefined,
+  event: ShippingStatusEvent,
+  maxItems = 20
+): ShippingStatusEvent[] {
+  const list = Array.isArray(existing) ? existing.slice() : [];
+  const last = list[list.length - 1];
+  // Avoid duplicating identical consecutive status/note/tracking snapshots
+  if (
+    last &&
+    last.status === event.status &&
+    (last.note || '') === (event.note || '') &&
+    (last.trackingNumber || '') === (event.trackingNumber || '') &&
+    (last.carrier || '') === (event.carrier || '')
+  ) {
+    return list;
+  }
+  const cleanEvent: ShippingStatusEvent = {
+    status: event.status,
+    label: event.label.slice(0, 60),
+    createdAt: event.createdAt,
+    ...(event.note?.trim() ? { note: event.note.trim().slice(0, 160) } : {}),
+    ...(event.carrier?.trim() ? { carrier: event.carrier.trim().slice(0, 60) } : {}),
+    ...(event.trackingNumber?.trim() ? { trackingNumber: event.trackingNumber.trim().slice(0, 80) } : {}),
+  };
+  return [...list, cleanEvent].slice(-maxItems);
+}
+
+export function formatShippingNotificationMessage(
+  folio: string,
+  status: ShippingStatus,
+  carrier?: string,
+  trackingNumber?: string
+): string {
+  const meta = getShippingStatusMeta(status);
+  const details: string[] = [];
+  if (carrier?.trim()) details.push(carrier.trim());
+  if (trackingNumber?.trim()) details.push(`Guía ${trackingNumber.trim()}`);
+  const suffix = details.length > 0 ? ` (${details.join(' · ')})` : '';
+  return `Pedido ${folio}: ${meta.label}${suffix}`;
+}
+
+export function detectNewPendingOrders<T extends { id: string }>(
+  seenIds: Set<string>,
+  currentOrders: T[]
+): T[] {
+  return currentOrders.filter((o) => !seenIds.has(o.id));
+}
+
+export interface TrackingStatusChange {
+  orderId: string;
+  tenantId: string;
+  folio: string;
+  prevSignature: string | null;
+  nextSignature: string;
+  title: string;
+  message: string;
+}
+
+export function buildTrackingSignature(
+  tracking: Pick<
+    import('../types/pos').StoreOrderTracking,
+    'status' | 'shippingStatus' | 'trackingNumber'
+  >
+): string {
+  return `${tracking.status}|${tracking.shippingStatus || ''}|${tracking.trackingNumber || ''}`;
+}
+
+export function detectTrackingStatusChanges(
+  seenSignatures: Record<string, string>,
+  trackings: import('../types/pos').StoreOrderTracking[]
+): TrackingStatusChange[] {
+  const changes: TrackingStatusChange[] = [];
+  for (const t of trackings) {
+    const key = `${t.tenantId}:${t.id}`;
+    const prev = seenSignatures[key] ?? null;
+    const next = buildTrackingSignature(t);
+    if (prev !== null && prev !== next) {
+      let msg = '';
+      if (t.shippingStatus) {
+        msg = formatShippingNotificationMessage(
+          t.folio,
+          t.shippingStatus,
+          t.shippingCarrier,
+          t.trackingNumber
+        );
+      } else if (t.status === 'paid') {
+        msg = `Tu pedido ${t.folio} fue cobrado y confirmado en caja.`;
+      } else if (t.status === 'loaded') {
+        msg = `Tu pedido ${t.folio} está siendo preparado en caja.`;
+      } else if (t.status === 'cancelled') {
+        msg = `Tu pedido ${t.folio} fue cancelado.`;
+      } else {
+        msg = `Actualización en tu pedido ${t.folio}.`;
+      }
+      changes.push({
+        orderId: t.id,
+        tenantId: t.tenantId,
+        folio: t.folio,
+        prevSignature: prev,
+        nextSignature: next,
+        title: t.shippingStatus
+          ? `Envío: ${getShippingStatusMeta(t.shippingStatus).label}`
+          : 'Actualización de pedido',
+        message: msg,
+      });
+    }
+  }
+  return changes;
+}
+
+export type KajaAppRole = 'vendedor' | 'tienda' | 'admin';
+
+export interface KajaAppDefinition {
+  id: KajaAppRole;
+  name: string;
+  shortName: string;
+  androidPackageId: string;
+  audience: string;
+  description: string;
+  path: string;
+  url: string;
+  manifestPath: string;
+  iconPath: string;
+  accentColor: string;
+  notificationsSummary: string;
+}
+
+export function getKajaAppDefinitions(origin: string, tenantId?: string): KajaAppDefinition[] {
+  const cleanOrigin = (origin || '').replace(/\/$/, '');
+  const tiendaPath = tenantId
+    ? `/catalogo.html?negocio=${encodeURIComponent(tenantId)}`
+    : '/catalogo.html';
+  return [
+    {
+      id: 'vendedor',
+      name: 'KajaPOS Negocio',
+      shortName: 'KajaPOS',
+      androidPackageId: 'com.kajapos.vendedor',
+      audience: 'Para dueños y cajeros',
+      description:
+        'Publica productos, activa ofertas, cobra en caja, maneja créditos y actualiza el estado de los envíos.',
+      path: '/?app=vendedor',
+      url: `${cleanOrigin}/?app=vendedor`,
+      manifestPath: '/manifest.webmanifest',
+      iconPath: '/pwa-192x192.png',
+      accentColor: '#0F766E',
+      notificationsSummary: 'Recibe alertas en tiempo real cuando un cliente realiza un pedido web.',
+    },
+    {
+      id: 'tienda',
+      name: 'KajaPOS Tienda',
+      shortName: 'Tienda Kaja',
+      androidPackageId: 'com.kajapos.tienda',
+      audience: 'Para tus clientes compradores',
+      description:
+        'Explora tiendas y categorías, aprovecha ofertas, adjunta comprobante de transferencia y rastrea entregas.',
+      path: tiendaPath,
+      url: `${cleanOrigin}${tiendaPath}`,
+      manifestPath: '/manifest-tienda.webmanifest',
+      iconPath: '/tienda-192x192.png',
+      accentColor: '#EA580C',
+      notificationsSummary: 'Avisa al cliente cuando su pedido pasa a En tránsito, Listo o Entregado.',
+    },
+    {
+      id: 'admin',
+      name: 'KajaPOS Admin',
+      shortName: 'Kaja Admin',
+      androidPackageId: 'com.kajapos.admin',
+      audience: 'Solo para ti (Licencias)',
+      description:
+        'Genera claves, renueva vencimientos, suspende o reactiva sucursales y monitorea ingresos por licencia.',
+      path: '/admin.html',
+      url: `${cleanOrigin}/admin.html`,
+      manifestPath: '/manifest-admin.webmanifest',
+      iconPath: '/admin-192x192.png',
+      accentColor: '#0F172A',
+      notificationsSummary: 'Acceso privado directo protegido con tu cuenta administradora.',
+    },
+  ];
+}
+
+export function resolveNotificationDeepLink(
+  role: KajaAppRole,
+  opts?: { tenantId?: string }
+): string {
+  if (role === 'vendedor') {
+    return '/?app=vendedor&pedidos=1';
+  }
+  if (role === 'tienda') {
+    const base = '/catalogo.html?compras=1';
+    return opts?.tenantId ? `${base}&negocio=${encodeURIComponent(opts.tenantId)}` : base;
+  }
+  return '/admin.html';
 }
 
 

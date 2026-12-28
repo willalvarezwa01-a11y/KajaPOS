@@ -29,7 +29,7 @@ service cloud.firestore {
 
     function isSuperAdmin() {
       return isVerified() && (
-        request.auth.token.email == 'codemastermx20@gmail.com' ||
+        request.auth.token.email in ['codemastermx20@gmail.com', 'will.alvarez.wa01@gmail.com'] ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -56,11 +56,12 @@ service cloud.firestore {
           'expiresAt', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'businessName', 'licenseKey', 'status', 'plan',
+          'businessName', 'clientUsername', 'licenseKey', 'status', 'plan',
           'ownerEmail', 'ownerUid', 'maxUsers', 'currency',
           'monthlyFee', 'expiresAt', 'notes', 'createdAt', 'updatedAt'
         ])
         && data.businessName is string && data.businessName.size() >= 2 && data.businessName.size() <= 100
+        && (!('clientUsername' in data) || (data.clientUsername is string && data.clientUsername.size() <= 40))
         && data.licenseKey is string && data.licenseKey.size() == 17 && data.licenseKey.matches('^KJ-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$')
         && data.status in ['active', 'suspended', 'expired']
         && data.plan in ['mensual', 'anual', 'vitalicio']
@@ -76,20 +77,23 @@ service cloud.firestore {
     }
 
     function isValidMember(data) {
-      return data.keys().hasAll(['email', 'name', 'role', 'active', 'createdAt'])
-        && data.keys().hasOnly(['uid', 'email', 'name', 'role', 'active', 'pin', 'createdAt'])
-        && data.email is string && data.email.size() <= 120
+      return data.keys().hasAll(['name', 'role', 'active', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'name', 'username', 'passwordHash', 'passwordSalt', 'role', 'active', 'pin', 'createdAt'])
+        && (!('email' in data) || (data.email is string && data.email.size() <= 120))
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
         && data.role in ['owner', 'manager', 'cashier']
         && data.active is bool
         && data.createdAt is string && data.createdAt.size() <= 40
         && (!('uid' in data) || (data.uid is string && data.uid.size() <= 128))
+        && (!('username' in data) || (data.username is string && data.username.size() <= 40))
+        && (!('passwordHash' in data) || (data.passwordHash is string && data.passwordHash.size() <= 128))
+        && (!('passwordSalt' in data) || (data.passwordSalt is string && data.passwordSalt.size() <= 64))
         && (!('pin' in data) || (data.pin is string && data.pin.size() <= 6));
     }
 
     function isValidProduct(data) {
       return data.keys().hasAll(['name', 'sku', 'category', 'cost', 'price', 'stock', 'minStock', 'active', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['name', 'sku', 'category', 'cost', 'price', 'stock', 'minStock', 'imageUrl', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'sku', 'category', 'cost', 'price', 'stock', 'minStock', 'imageUrl', 'images', 'description', 'taxMode', 'taxRate', 'offerEnabled', 'offerPrice', 'offerLabel', 'isKit', 'kitItems', 'isBackorder', 'leadTime', 'active', 'createdAt', 'updatedAt'])
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
         && data.sku is string && data.sku.size() <= 40
         && data.category is string && data.category.size() <= 40
@@ -100,18 +104,31 @@ service cloud.firestore {
         && data.active is bool
         && data.createdAt is string && data.createdAt.size() <= 40
         && data.updatedAt is string && data.updatedAt.size() <= 40
-        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 300));
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 80000))
+        && (!('images' in data) || (data.images is list && data.images.size() <= 5 && (data.images.size() == 0 || (data.images[0] is string && data.images[0].size() <= 80000))))
+        && (!('description' in data) || (data.description is string && data.description.size() <= 600))
+        && (!('taxMode' in data) || data.taxMode in ['excluded', 'included', 'exempt'])
+        && (!('taxRate' in data) || (data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 50))
+        && (!('offerEnabled' in data) || data.offerEnabled is bool)
+        && (!('offerPrice' in data) || (data.offerPrice is number && data.offerPrice >= 0))
+        && (!('offerLabel' in data) || (data.offerLabel is string && data.offerLabel.size() <= 40))
+        && (!('isKit' in data) || data.isKit is bool)
+        && (!('kitItems' in data) || (data.kitItems is list && data.kitItems.size() <= 30))
+        && (!('isBackorder' in data) || data.isBackorder is bool)
+        && (!('leadTime' in data) || (data.leadTime is string && data.leadTime.size() <= 60));
     }
 
     function isValidCustomer(data) {
       return data.keys().hasAll(['name', 'phone', 'creditLimit', 'usedCredit', 'createdAt'])
-        && data.keys().hasOnly(['name', 'phone', 'email', 'creditLimit', 'usedCredit', 'notes', 'createdAt'])
+        && data.keys().hasOnly(['name', 'phone', 'email', 'address', 'accountId', 'creditLimit', 'usedCredit', 'notes', 'createdAt'])
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
         && data.phone is string && data.phone.size() <= 30
         && data.creditLimit is number && data.creditLimit >= 0
         && data.usedCredit is number && data.usedCredit >= 0
         && data.createdAt is string && data.createdAt.size() <= 40
         && (!('email' in data) || (data.email is string && data.email.size() <= 120))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 240))
+        && (!('accountId' in data) || (data.accountId is string && data.accountId.size() <= 128))
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300));
     }
 
@@ -122,12 +139,16 @@ service cloud.firestore {
           'paymentMethod', 'status', 'itemCount', 'createdAt'
         ])
         && data.keys().hasOnly([
-          'folio', 'customerId', 'customerName', 'customerPhone',
+          'folio', 'pendingOrderId', 'customerId', 'customerName', 'customerPhone',
           'cashierName', 'cashierUid', 'subtotal', 'discount', 'tax', 'total',
           'amountPaid', 'changeDue', 'paymentMethod', 'status',
-          'itemCount', 'itemsSummary', 'items', 'createdAt'
+          'itemCount', 'itemsSummary', 'items',
+          'fulfillmentType', 'shippingStatus', 'shippingCarrier',
+          'trackingNumber', 'estimatedDelivery', 'shippingNotes',
+          'shippingUpdatedAt', 'createdAt'
         ])
         && data.folio is string && data.folio.size() <= 32
+        && (!('pendingOrderId' in data) || (data.pendingOrderId is string && data.pendingOrderId.size() <= 128))
         && data.customerName is string && data.customerName.size() <= 100
         && data.cashierName is string && data.cashierName.size() <= 80
         && data.cashierUid is string && data.cashierUid.size() <= 128
@@ -141,7 +162,14 @@ service cloud.firestore {
         && data.createdAt is string && data.createdAt.size() <= 40
         && (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 30))
         && (!('itemsSummary' in data) || (data.itemsSummary is string && data.itemsSummary.size() <= 500))
-        && (!('items' in data) || (data.items is list && data.items.size() <= 100));
+        && (!('items' in data) || (data.items is list && data.items.size() <= 100))
+        && (!('fulfillmentType' in data) || data.fulfillmentType in ['inmediata', 'pedido'])
+        && (!('shippingStatus' in data) || data.shippingStatus in ['por_pedir', 'solicitado', 'en_transito', 'listo', 'entregado', 'cancelado'])
+        && (!('shippingCarrier' in data) || (data.shippingCarrier is string && data.shippingCarrier.size() <= 60))
+        && (!('trackingNumber' in data) || (data.trackingNumber is string && data.trackingNumber.size() <= 80))
+        && (!('estimatedDelivery' in data) || (data.estimatedDelivery is string && data.estimatedDelivery.size() <= 40))
+        && (!('shippingNotes' in data) || (data.shippingNotes is string && data.shippingNotes.size() <= 240))
+        && (!('shippingUpdatedAt' in data) || (data.shippingUpdatedAt is string && data.shippingUpdatedAt.size() <= 40));
     }
 
     function isValidCredit(data) {
@@ -181,6 +209,38 @@ service cloud.firestore {
         && data.reference is string && data.reference.size() <= 64;
     }
 
+    function isValidCashClosure(data) {
+      return data.keys().hasAll([
+          'folio', 'closedByMemberId', 'closedByName', 'closedByUsername',
+          'openedAt', 'closedAt', 'openingFloat', 'salesCount',
+          'cashSales', 'cardSales', 'transferSales', 'creditSales',
+          'totalSales', 'expectedCash', 'countedCash', 'difference'
+        ])
+        && data.keys().hasOnly([
+          'folio', 'closedByMemberId', 'closedByName', 'closedByUsername',
+          'openedAt', 'closedAt', 'openingFloat', 'salesCount',
+          'cashSales', 'cardSales', 'transferSales', 'creditSales',
+          'totalSales', 'expectedCash', 'countedCash', 'difference', 'notes'
+        ])
+        && data.folio is string && data.folio.size() <= 32
+        && data.closedByMemberId is string && data.closedByMemberId.size() <= 128
+        && data.closedByName is string && data.closedByName.size() <= 80
+        && data.closedByUsername is string && data.closedByUsername.size() <= 40
+        && data.openedAt is string && data.openedAt.size() <= 40
+        && data.closedAt is string && data.closedAt.size() <= 40
+        && data.openingFloat is number && data.openingFloat >= 0
+        && data.salesCount is number && data.salesCount >= 0
+        && data.cashSales is number && data.cashSales >= 0
+        && data.cardSales is number && data.cardSales >= 0
+        && data.transferSales is number && data.transferSales >= 0
+        && data.creditSales is number && data.creditSales >= 0
+        && data.totalSales is number && data.totalSales >= 0
+        && data.expectedCash is number
+        && data.countedCash is number && data.countedCash >= 0
+        && data.difference is number
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300));
+    }
+
     function isValidTicketConfig(t) {
       return t is map
         && t.keys().hasOnly([
@@ -198,6 +258,31 @@ service cloud.firestore {
         && (!('whatsappIntro' in t) || (t.whatsappIntro is string && t.whatsappIntro.size() <= 200));
     }
 
+    function isValidBrandingConfig(b) {
+      return b is map
+        && b.keys().hasOnly([
+          'brandName', 'tagline', 'logoUrl', 'primaryColor', 'accentColor',
+          'headerStyle', 'sidebarStyle', 'cornerStyle', 'density',
+          'showLogoInPos', 'showLogoInCatalog', 'showLogoInTicket',
+          'welcomeMessage', 'socialInstagram', 'socialFacebook'
+        ])
+        && (!('brandName' in b) || (b.brandName is string && b.brandName.size() <= 100))
+        && (!('tagline' in b) || (b.tagline is string && b.tagline.size() <= 160))
+        && (!('logoUrl' in b) || (b.logoUrl is string && b.logoUrl.size() <= 80000))
+        && (!('primaryColor' in b) || (b.primaryColor is string && b.primaryColor.matches('^#[0-9a-fA-F]{6}$')))
+        && (!('accentColor' in b) || (b.accentColor is string && b.accentColor.matches('^#[0-9a-fA-F]{6}$')))
+        && (!('headerStyle' in b) || b.headerStyle in ['light', 'dark', 'brand'])
+        && (!('sidebarStyle' in b) || b.sidebarStyle in ['light', 'dark', 'tinted'])
+        && (!('cornerStyle' in b) || b.cornerStyle in ['sharp', 'medium', 'soft'])
+        && (!('density' in b) || b.density in ['comfortable', 'compact'])
+        && (!('showLogoInPos' in b) || b.showLogoInPos is bool)
+        && (!('showLogoInCatalog' in b) || b.showLogoInCatalog is bool)
+        && (!('showLogoInTicket' in b) || b.showLogoInTicket is bool)
+        && (!('welcomeMessage' in b) || (b.welcomeMessage is string && b.welcomeMessage.size() <= 180))
+        && (!('socialInstagram' in b) || (b.socialInstagram is string && b.socialInstagram.size() <= 120))
+        && (!('socialFacebook' in b) || (b.socialFacebook is string && b.socialFacebook.size() <= 160));
+    }
+
     function isValidSettings(data) {
       return data.keys().hasAll([
           'enableCash', 'enableCardTerminal', 'enableStripe', 'enableMercadoPago',
@@ -207,12 +292,13 @@ service cloud.firestore {
           'enableCash', 'enableCardTerminal', 'enableStripe', 'stripePublicKey',
           'enableMercadoPago', 'mercadoPagoLink', 'enableTransfer',
           'bankName', 'bankAccount', 'beneficiary', 'taxEnabled', 'taxRate',
-          'ticket', 'updatedAt'
+          'ticket', 'branding', 'updatedAt'
         ])
         && data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 50
         && (!('stripePublicKey' in data) || (data.stripePublicKey is string && data.stripePublicKey.size() <= 120))
         && (!('mercadoPagoLink' in data) || (data.mercadoPagoLink is string && data.mercadoPagoLink.size() <= 240))
-        && (!('ticket' in data) || isValidTicketConfig(data.ticket));
+        && (!('ticket' in data) || isValidTicketConfig(data.ticket))
+        && (!('branding' in data) || isValidBrandingConfig(data.branding));
     }
 
     function isValidPublicCatalog(data) {
@@ -222,7 +308,10 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'businessName', 'tagline', 'contactPhone', 'whatsappCountryCode',
-          'currency', 'mercadoPagoLink', 'enabled', 'products', 'updatedAt'
+          'currency', 'mercadoPagoLink', 'enableTransfer', 'transferBank',
+          'transferAccount', 'transferBeneficiary', 'logoUrl', 'primaryColor', 'accentColor',
+          'headerStyle', 'cornerStyle', 'socialInstagram', 'socialFacebook',
+          'enabled', 'products', 'updatedAt'
         ])
         && data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 100
         && data.tagline is string && data.tagline.size() <= 200
@@ -232,7 +321,105 @@ service cloud.firestore {
         && data.enabled is bool
         && data.products is list && data.products.size() <= 150
         && data.updatedAt is string && data.updatedAt.size() <= 40
-        && (!('mercadoPagoLink' in data) || (data.mercadoPagoLink is string && data.mercadoPagoLink.size() <= 240));
+        && (!('mercadoPagoLink' in data) || (data.mercadoPagoLink is string && data.mercadoPagoLink.size() <= 240))
+        && (!('enableTransfer' in data) || data.enableTransfer is bool)
+        && (!('transferBank' in data) || (data.transferBank is string && data.transferBank.size() <= 60))
+        && (!('transferAccount' in data) || (data.transferAccount is string && data.transferAccount.size() <= 40))
+        && (!('transferBeneficiary' in data) || (data.transferBeneficiary is string && data.transferBeneficiary.size() <= 100))
+        && (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 80000))
+        && (!('primaryColor' in data) || (data.primaryColor is string && data.primaryColor.matches('^#[0-9a-fA-F]{6}$')))
+        && (!('accentColor' in data) || (data.accentColor is string && data.accentColor.matches('^#[0-9a-fA-F]{6}$')))
+        && (!('headerStyle' in data) || data.headerStyle in ['light', 'dark', 'brand'])
+        && (!('cornerStyle' in data) || data.cornerStyle in ['sharp', 'medium', 'soft'])
+        && (!('socialInstagram' in data) || (data.socialInstagram is string && data.socialInstagram.size() <= 120))
+        && (!('socialFacebook' in data) || (data.socialFacebook is string && data.socialFacebook.size() <= 160));
+    }
+
+    function isValidPendingOrder(data, tenantId) {
+      return data.keys().hasAll([
+          'folio', 'tenantId', 'customerName', 'items',
+          'itemCount', 'estimatedTotal', 'currency', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'folio', 'tenantId', 'customerAccountId', 'customerName', 'customerPhone',
+          'customerEmail', 'deliveryMethod', 'shippingAddress', 'paymentPreference',
+          'transferReceiptUrl', 'note', 'items', 'itemCount', 'estimatedTotal', 'currency', 'status',
+          'shippingStatus', 'shippingCarrier', 'trackingNumber', 'estimatedDelivery',
+          'saleFolio', 'createdAt', 'updatedAt'
+        ])
+        && data.folio is string && data.folio.size() >= 1 && data.folio.size() <= 20
+        && data.tenantId is string && data.tenantId == tenantId
+        && (!('customerAccountId' in data) || (data.customerAccountId is string && data.customerAccountId.size() <= 128))
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80
+        && (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 30))
+        && (!('customerEmail' in data) || (data.customerEmail is string && data.customerEmail.size() <= 120))
+        && (!('deliveryMethod' in data) || data.deliveryMethod in ['tienda', 'domicilio'])
+        && (!('shippingAddress' in data) || (data.shippingAddress is string && data.shippingAddress.size() <= 240))
+        && (!('paymentPreference' in data) || data.paymentPreference in ['caja', 'mercadopago', 'transferencia'])
+        && (!('transferReceiptUrl' in data) || (data.transferReceiptUrl is string && data.transferReceiptUrl.size() <= 80000))
+        && (!('note' in data) || (data.note is string && data.note.size() <= 240))
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 50
+        && data.itemCount is number && data.itemCount >= 1 && data.itemCount <= 500
+        && data.estimatedTotal is number && data.estimatedTotal >= 0 && data.estimatedTotal <= 10000000
+        && data.currency in ['MXN', 'USD', 'COP', 'ARS', 'EUR']
+        && data.status in ['pending', 'loaded', 'paid', 'cancelled']
+        && (!('shippingStatus' in data) || data.shippingStatus in ['por_pedir', 'solicitado', 'en_transito', 'listo', 'entregado', 'cancelado'])
+        && (!('shippingCarrier' in data) || (data.shippingCarrier is string && data.shippingCarrier.size() <= 60))
+        && (!('trackingNumber' in data) || (data.trackingNumber is string && data.trackingNumber.size() <= 80))
+        && (!('estimatedDelivery' in data) || (data.estimatedDelivery is string && data.estimatedDelivery.size() <= 40))
+        && (!('saleFolio' in data) || (data.saleFolio is string && data.saleFolio.size() <= 32))
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
+    }
+
+    function isValidStoreCustomerIndex(data) {
+      return data.keys().hasAll(['exists', 'passwordSalt', 'createdAt'])
+        && data.keys().hasOnly(['exists', 'passwordSalt', 'createdAt'])
+        && data.exists == true
+        && data.passwordSalt is string && data.passwordSalt.size() >= 8 && data.passwordSalt.size() <= 64
+        && data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidStoreCustomerAccount(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'phoneHash', 'name', 'phone', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['tenantId', 'phoneHash', 'name', 'phone', 'email', 'shippingAddress', 'favorites', 'orderIds', 'createdAt', 'updatedAt'])
+        && data.tenantId is string && data.tenantId == tenantId
+        && data.phoneHash is string && data.phoneHash.size() >= 16 && data.phoneHash.size() <= 64
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 30
+        && (!('email' in data) || (data.email is string && data.email.size() <= 120))
+        && (!('shippingAddress' in data) || (data.shippingAddress is string && data.shippingAddress.size() <= 240))
+        && (!('favorites' in data) || (data.favorites is list && data.favorites.size() <= 100 && (data.favorites.size() == 0 || (data.favorites[0] is string && data.favorites[0].size() <= 128))))
+        && (!('orderIds' in data) || (data.orderIds is list && data.orderIds.size() <= 50 && (data.orderIds.size() == 0 || (data.orderIds[0] is string && data.orderIds[0].size() <= 128))))
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidOrderTracking(data, tenantId) {
+      return data.keys().hasAll(['folio', 'tenantId', 'itemCount', 'estimatedTotal', 'currency', 'status', 'createdAt'])
+        && data.keys().hasOnly([
+          'folio', 'tenantId', 'itemCount', 'estimatedTotal', 'currency',
+          'deliveryMethod', 'status', 'shippingStatus', 'shippingCarrier',
+          'trackingNumber', 'estimatedDelivery', 'saleFolio', 'itemsSummary',
+          'hasTransferReceipt', 'statusHistory', 'createdAt', 'updatedAt'
+        ])
+        && data.folio is string && data.folio.size() >= 1 && data.folio.size() <= 20
+        && data.tenantId is string && data.tenantId == tenantId
+        && data.itemCount is number && data.itemCount >= 1 && data.itemCount <= 500
+        && data.estimatedTotal is number && data.estimatedTotal >= 0 && data.estimatedTotal <= 10000000
+        && data.currency in ['MXN', 'USD', 'COP', 'ARS', 'EUR']
+        && (!('deliveryMethod' in data) || data.deliveryMethod in ['tienda', 'domicilio'])
+        && data.status in ['pending', 'loaded', 'paid', 'cancelled']
+        && (!('shippingStatus' in data) || data.shippingStatus in ['por_pedir', 'solicitado', 'en_transito', 'listo', 'entregado', 'cancelado'])
+        && (!('shippingCarrier' in data) || (data.shippingCarrier is string && data.shippingCarrier.size() <= 60))
+        && (!('trackingNumber' in data) || (data.trackingNumber is string && data.trackingNumber.size() <= 80))
+        && (!('estimatedDelivery' in data) || (data.estimatedDelivery is string && data.estimatedDelivery.size() <= 40))
+        && (!('saleFolio' in data) || (data.saleFolio is string && data.saleFolio.size() <= 32))
+        && (!('itemsSummary' in data) || (data.itemsSummary is string && data.itemsSummary.size() <= 300))
+        && (!('hasTransferReceipt' in data) || data.hasTransferReceipt is bool)
+        && (!('statusHistory' in data) || (data.statusHistory is list && data.statusHistory.size() <= 20))
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
     }
 
     // Super admin marker collection
@@ -240,7 +427,7 @@ service cloud.firestore {
       allow get: if isVerified() && request.auth.uid == adminUid;
       allow create: if isVerified()
         && request.auth.uid == adminUid
-        && request.auth.token.email == 'codemastermx20@gmail.com'
+        && request.auth.token.email in ['codemastermx20@gmail.com', 'will.alvarez.wa01@gmail.com']
         && incoming().keys().hasAll(['email', 'grantedAt'])
         && incoming().keys().hasOnly(['email', 'grantedAt'])
         && incoming().email == request.auth.token.email;
@@ -298,8 +485,18 @@ service cloud.firestore {
         allow get: if isValidId(saleId) && canAccessTenant(tenantId);
         allow list: if canAccessTenant(tenantId);
         allow create: if isValidId(saleId) && canAccessTenant(tenantId) && isValidSale(incoming());
-        allow update: if isValidId(saleId) && isSuperAdmin() && isValidSale(incoming());
-        allow delete: if isValidId(saleId) && isSuperAdmin();
+        allow update: if isValidId(saleId)
+          && isValidSale(incoming())
+          && (
+            isSuperAdmin() ||
+            (canAccessTenant(tenantId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'fulfillmentType', 'shippingStatus', 'shippingCarrier',
+                'trackingNumber', 'estimatedDelivery', 'shippingNotes',
+                'shippingUpdatedAt'
+              ]))
+          );
+        allow delete: if isValidId(saleId) && canAccessTenant(tenantId);
       }
 
       match /credits/{creditId} {
@@ -325,16 +522,96 @@ service cloud.firestore {
           && isValidSettings(incoming());
         allow delete: if false;
       }
+
+      match /cashClosures/{closureId} {
+        allow get: if isValidId(closureId) && canAccessTenant(tenantId);
+        allow list: if canAccessTenant(tenantId);
+        allow create: if isValidId(closureId) && canAccessTenant(tenantId) && isValidCashClosure(incoming());
+        allow update, delete: if isValidId(closureId) && isSuperAdmin();
+      }
     }
 
     // Public read-only sanitized product catalogs (no costs, customers, or keys)
     match /publicCatalogs/{tenantId} {
       allow get: if isValidId(tenantId) && (resource.data.enabled == true || isSuperAdmin() || isTenantOwner(tenantId));
-      allow list: if false;
+      allow list: if resource.data.enabled == true || isSuperAdmin();
       allow create, update: if isValidId(tenantId)
         && (isSuperAdmin() || isTenantOwner(tenantId))
         && isValidPublicCatalog(incoming());
       allow delete: if isValidId(tenantId) && (isSuperAdmin() || isTenantOwner(tenantId));
+
+      // Self-order inbox: customers can submit validated pending orders; only store owner/super admin can read or resolve them.
+      match /orders/{orderId} {
+        allow get: if isValidId(tenantId) && isValidId(orderId) && (isSuperAdmin() || isTenantOwner(tenantId));
+        allow list: if isValidId(tenantId) && (isSuperAdmin() || isTenantOwner(tenantId));
+        allow create: if isValidId(tenantId)
+          && isValidId(orderId)
+          && exists(/databases/$(database)/documents/publicCatalogs/$(tenantId))
+          && get(/databases/$(database)/documents/publicCatalogs/$(tenantId)).data.enabled == true
+          && incoming().status == 'pending'
+          && (!('shippingStatus' in incoming()) || incoming().shippingStatus == 'por_pedir')
+          && (!('saleFolio' in incoming()) || incoming().saleFolio == '')
+          && isValidPendingOrder(incoming(), tenantId);
+        allow update: if isValidId(tenantId)
+          && isValidId(orderId)
+          && (isSuperAdmin() || isTenantOwner(tenantId))
+          && isValidPendingOrder(incoming(), tenantId);
+        allow delete: if isValidId(tenantId) && isValidId(orderId) && (isSuperAdmin() || isTenantOwner(tenantId));
+      }
+
+      // Non-PII salt lookup for storefront customer login (never contains names, phones, emails, or addresses).
+      match /customerIndex/{phoneHash} {
+        allow get: if isValidId(tenantId) && isValidId(phoneHash);
+        allow list: if isValidId(tenantId) && (isSuperAdmin() || isTenantOwner(tenantId));
+        allow create: if isValidId(tenantId)
+          && isValidId(phoneHash)
+          && exists(/databases/$(database)/documents/publicCatalogs/$(tenantId))
+          && get(/databases/$(database)/documents/publicCatalogs/$(tenantId)).data.enabled == true
+          && isValidStoreCustomerIndex(incoming());
+        allow update: if false;
+        allow delete: if isValidId(tenantId) && isValidId(phoneHash) && (isSuperAdmin() || isTenantOwner(tenantId));
+      }
+
+      // Storefront customer profile vault keyed by cryptographic 176-bit password-derived ID.
+      match /customerAccounts/{accountId} {
+        allow get: if isValidId(tenantId) && isValidId(accountId);
+        allow list: if isValidId(tenantId) && (isSuperAdmin() || isTenantOwner(tenantId));
+        allow create: if isValidId(tenantId)
+          && isValidId(accountId)
+          && exists(/databases/$(database)/documents/publicCatalogs/$(tenantId))
+          && get(/databases/$(database)/documents/publicCatalogs/$(tenantId)).data.enabled == true
+          && isValidStoreCustomerAccount(incoming(), tenantId);
+        allow update: if isValidId(tenantId)
+          && isValidId(accountId)
+          && isValidStoreCustomerAccount(incoming(), tenantId)
+          && (
+            isSuperAdmin() ||
+            isTenantOwner(tenantId) ||
+            (incoming().tenantId == existing().tenantId
+              && incoming().phoneHash == existing().phoneHash
+              && incoming().createdAt == existing().createdAt
+              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'shippingAddress', 'favorites', 'orderIds', 'updatedAt']))
+          );
+        allow delete: if isValidId(tenantId) && isValidId(accountId) && (isSuperAdmin() || isTenantOwner(tenantId));
+      }
+
+      // Anonymized non-PII tracking document per order so shoppers can view shipping/payment progress in Mis compras.
+      match /orderTracking/{orderId} {
+        allow get: if isValidId(tenantId) && isValidId(orderId);
+        allow list: if isValidId(tenantId) && (isSuperAdmin() || isTenantOwner(tenantId));
+        allow create: if isValidId(tenantId)
+          && isValidId(orderId)
+          && exists(/databases/$(database)/documents/publicCatalogs/$(tenantId))
+          && get(/databases/$(database)/documents/publicCatalogs/$(tenantId)).data.enabled == true
+          && incoming().status == 'pending'
+          && (!('saleFolio' in incoming()) || incoming().saleFolio == '')
+          && isValidOrderTracking(incoming(), tenantId);
+        allow update: if isValidId(tenantId)
+          && isValidId(orderId)
+          && (isSuperAdmin() || isTenantOwner(tenantId))
+          && isValidOrderTracking(incoming(), tenantId);
+        allow delete: if isValidId(tenantId) && isValidId(orderId) && (isSuperAdmin() || isTenantOwner(tenantId));
+      }
     }
   }
 }

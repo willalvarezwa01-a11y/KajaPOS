@@ -21,6 +21,8 @@ import {
   formatLicenseExpiryReminderWhatsApp,
   formatShortDate,
   generateLicenseKey,
+  getTenantClientUsername,
+  normalizeUsername,
 } from '../utils/posMath';
 
 export interface TenantDbMetrics {
@@ -48,6 +50,7 @@ interface AdminTenantDrawerProps {
       Pick<
         Tenant,
         | 'businessName'
+        | 'clientUsername'
         | 'ownerEmail'
         | 'plan'
         | 'currency'
@@ -110,6 +113,7 @@ export const AdminTenantDrawer: React.FC<AdminTenantDrawerProps> = ({
 
   const [form, setForm] = useState({
     businessName: tenant.businessName,
+    clientUsername: getTenantClientUsername(tenant),
     ownerEmail: tenant.ownerEmail,
     plan: tenant.plan as LicensePlan,
     currency: tenant.currency as CurrencyCode,
@@ -123,6 +127,7 @@ export const AdminTenantDrawer: React.FC<AdminTenantDrawerProps> = ({
   useEffect(() => {
     setForm({
       businessName: tenant.businessName,
+      clientUsername: getTenantClientUsername(tenant),
       ownerEmail: tenant.ownerEmail,
       plan: tenant.plan,
       currency: tenant.currency,
@@ -169,6 +174,7 @@ export const AdminTenantDrawer: React.FC<AdminTenantDrawerProps> = ({
 
     onSavePatch(tenant.id, {
       businessName: form.businessName.trim() || tenant.businessName,
+      clientUsername: normalizeUsername(form.clientUsername) || getTenantClientUsername(tenant),
       ownerEmail: form.ownerEmail.trim().toLowerCase() || tenant.ownerEmail,
       plan: form.plan,
       currency: form.currency,
@@ -222,6 +228,8 @@ export const AdminTenantDrawer: React.FC<AdminTenantDrawerProps> = ({
               <span className={ev.usable ? 'text-emerald-300 font-medium' : 'text-red-300 font-medium'}>
                 {ev.label}
               </span>
+              <span className="text-slate-400">·</span>
+              <span className="font-mono text-teal-300">@{getTenantClientUsername(tenant)}</span>
               <span className="text-slate-400">·</span>
               <span className="font-mono text-slate-300">{tenant.licenseKey}</span>
             </p>
@@ -294,7 +302,7 @@ export const AdminTenantDrawer: React.FC<AdminTenantDrawerProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#15803D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#166534]"
               >
                 <MessageCircle className="h-3.5 w-3.5" />
-                Enviar clave por WhatsApp
+                Enviar acceso por WhatsApp
               </a>
               <a
                 href={reminderHref}
@@ -400,6 +408,25 @@ export const AdminTenantDrawer: React.FC<AdminTenantDrawerProps> = ({
                 onChange={(e) => setForm({ ...form, businessName: e.target.value })}
                 className="mt-1 w-full rounded-lg border border-[#D0D5DD] px-3 py-2 text-sm"
               />
+            </div>
+
+            <div>
+              <label htmlFor="ed-username" className="block text-xs font-medium text-[#344054]">
+                Usuario de acceso del cliente
+              </label>
+              <div className="relative mt-1">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono text-[#667085]">
+                  @
+                </span>
+                <input
+                  id="ed-username"
+                  type="text"
+                  maxLength={32}
+                  value={form.clientUsername}
+                  onChange={(e) => setForm({ ...form, clientUsername: normalizeUsername(e.target.value) })}
+                  className="w-full rounded-lg border border-[#D0D5DD] pl-7 pr-3 py-2 font-mono text-sm"
+                />
+              </div>
             </div>
 
             <div>

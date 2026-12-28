@@ -12,17 +12,36 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        includeAssets: [
+          'icon.svg',
+          'apple-touch-icon.png',
+          'pwa-192x192.png',
+          'pwa-512x512.png',
+          'pwa-maskable-512x512.png',
+          'tienda-icon.svg',
+          'tienda-apple-touch-icon.png',
+          'tienda-192x192.png',
+          'tienda-512x512.png',
+          'tienda-maskable-512x512.png',
+          'admin-icon.svg',
+          'admin-apple-touch-icon.png',
+          'admin-192x192.png',
+          'admin-512x512.png',
+          'admin-maskable-512x512.png',
+          'manifest-tienda.webmanifest',
+          'manifest-admin.webmanifest',
+          'sw-notifications.js',
+        ],
         manifest: {
-          id: '/',
-          name: 'KajaPOS — Punto de Venta y Licencias',
+          id: '/?app=vendedor',
+          name: 'KajaPOS Negocio — Punto de Venta',
           short_name: 'KajaPOS',
-          description: 'Punto de venta multi-empresa con inventario, créditos, abonos, pasarela de pagos y control de licencias web.',
+          description: 'App de vendedor con punto de venta, ofertas, inventario, créditos y notificaciones reales de pedidos web.',
           theme_color: '#0F766E',
           background_color: '#F6F7F9',
           display: 'standalone',
           orientation: 'any',
-          start_url: '/',
+          start_url: '/?app=vendedor',
           scope: '/',
           lang: 'es',
           icons: [
@@ -47,9 +66,15 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          importScripts: ['/sw-notifications.js'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          navigateFallbackDenylist: [/^\/admin(\.html)?$/, /^\/catalogo(\.html)?$/],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,webmanifest}'],
+          navigateFallbackDenylist: [
+            /^\/admin(\.html)?([/?#]|$)/,
+            /^\/catalogo(\.html)?([/?#]|$)/,
+            /^\/demo(\.html)?([/?#]|$)/,
+            /^\/apps(\.html)?([/?#]|$)/,
+          ],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -86,6 +111,47 @@ export default defineConfig(() => {
           type: 'module',
         },
       }),
+      // Ensures catalogo.html and admin.html keep their own standalone manifests
+      // instead of inheriting the root vendor POS manifest injected by vite-plugin-pwa.
+      {
+        name: 'kajapos-per-app-manifests',
+        enforce: 'post',
+        transformIndexHtml: {
+          order: 'post',
+          handler(html, ctx) {
+            const fileName = path.basename((ctx.filename || '').split('?')[0]);
+            if (
+              fileName === 'catalogo.html' ||
+              fileName === 'admin.html' ||
+              fileName === 'apps.html' ||
+              fileName === 'demo.html'
+            ) {
+              return html.replace(
+                /<link\s+rel=["']manifest["']\s+href=["']\/manifest\.webmanifest["'][^>]*>/gi,
+                ''
+              );
+            }
+            return html;
+          },
+        },
+        closeBundle(error?: Error): void {
+          if (error) return;
+          const distDir = path.resolve(__dirname, 'dist');
+          for (const target of ['catalogo.html', 'admin.html', 'apps.html', 'demo.html']) {
+            const fullPath = path.join(distDir, target);
+            if (fs.existsSync(fullPath)) {
+              const raw = fs.readFileSync(fullPath, 'utf-8');
+              const cleaned = raw.replace(
+                /<link\s+rel=["']manifest["']\s+href=["']\/manifest\.webmanifest["'][^>]*>/gi,
+                ''
+              );
+              if (cleaned !== raw) {
+                fs.writeFileSync(fullPath, cleaned, 'utf-8');
+              }
+            }
+          }
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
@@ -111,6 +177,8 @@ export default defineConfig(() => {
           main: path.resolve(__dirname, 'index.html'),
           admin: path.resolve(__dirname, 'admin.html'),
           catalogo: path.resolve(__dirname, 'catalogo.html'),
+          demo: path.resolve(__dirname, 'demo.html'),
+          apps: path.resolve(__dirname, 'apps.html'),
         },
       },
     },

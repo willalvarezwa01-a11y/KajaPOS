@@ -1,17 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  appendShippingStatusHistory,
   applyAbonoToCredit,
+  buildBrandCssVars,
   buildCatalogShareUrl,
   buildCreditSchedule,
   buildFacebookCatalogCsv,
   buildLicensesCsv,
   buildPublicCatalogSnapshot,
+  buildTrackingSignature,
   buildWhatsAppUrl,
   calculateCartTotals,
   calculateCashChange,
   canPerform,
   computeAdminLicenseStats,
+  deriveCustomerCredentialIds,
+  detectNewPendingOrders,
+  detectTrackingStatusChanges,
   evaluateLicenseStatus,
   filterTenantsForAdmin,
   formatAbonoTicketWhatsApp,
@@ -21,11 +27,26 @@ import {
   formatLicenseDeliveryWhatsApp,
   formatLicenseExpiryReminderWhatsApp,
   formatSaleTicketWhatsApp,
+  formatShippingNotificationMessage,
+  formatShippingUpdateWhatsApp,
   formatWhatsAppPhone,
   generateLicenseKey,
   getBusinessInitials,
+  getContrastTextColor,
+  getEffectiveProductCost,
+  getEffectiveProductStock,
+  getEffectiveUnitPrice,
+  getKajaAppDefinitions,
+  getOfferDiscountPercent,
+  resolveNotificationDeepLink,
+  getProductImages,
+  getShippingStatusMeta,
+  isProductOfferActive,
   LICENSE_KEY_PATTERN,
+  normalizeCustomerPhone,
+  resolveBrandingConfig,
   resolveTicketConfig,
+  sanitizeHexColor,
   validateCardInput,
 } from './posMath';
 import type { CartItem, CreditAccount, PaymentRecord, Product, Sale, Tenant } from '../types/pos';
@@ -60,6 +81,82 @@ test('calculateCartTotals clamps excessive discount to subtotal', () => {
   const result = calculateCartTotals(items, 999, false, 16);
   assert.equal(result.discount, 150);
   assert.equal(result.total, 0);
+});
+
+test('calculateCartTotals supports per-product excluded, included, exempt and custom IVA', () => {
+  const items: CartItem[] = [
+    { product: { ...sampleProduct, id: 'p-inc', price: 116, taxMode: 'included', taxRate: 16 }, quantity: 1 },
+    { product: { ...sampleProduct, id: 'p-exc', price: 100, taxMode: 'excluded', taxRate: 8 }, quantity: 1 },
+    { product: { ...sampleProduct, id: 'p-exe', price: 50, taxMode: 'exempt' }, quantity: 1 },
+  ];
+  const result = calculateCartTotals(items, 0, true, 16);
+  assert.equal(result.subtotal, 266);
+  assert.equal(result.taxIncluded, 16);
+  assert.equal(result.taxAdded, 8);
+  assert.equal(result.tax, 24);
+  assert.equal(result.total, 274);
+  assert.equal(result.taxableBase, 250);
+});
+
+test('kit helpers compute effective assemblable stock and combined cost', () => {
+  const printer: Product = { ...sampleProduct, id: 'p-prn', name: 'Impresora', cost: 800, price: 1200, stock: 5 };
+  const drawer: Product = { ...sampleProduct, id: 'p-drw', name: 'Cajón', cost: 500, price: 850, stock: 3 };
+  const cable: Product = { ...sampleProduct, id: 'p-cbl', name: 'Cable', cost: 50, price: 100, stock: 10 };
+  const kit: Product = {
+    ...sampleProduct,
+    id: 'kit-1',
+    name: 'Kit POS Completo',
+    isKit: true,
+    kitItems: [
+      { productId: 'p-prn', name: 'Impresora', quantity: 1 },
+      { productId: 'p-drw', name: 'Cajón', quantity: 1 },
+      { productId: 'p-cbl', name: 'Cable', quantity: 2 },
+    ],
+    stock: 99,
+    cost: 0,
+    price: 1999,
+  };
+  const all = [printer, drawer, cable, kit];
+  assert.equal(getEffectiveProductStock(kit, all), 3);
+  assert.equal(getEffectiveProductCost(kit, all), 1400);
+});
+
+test('shipping status helpers and backorder catalog fields work cleanly', () => {
+  const snapshot = buildPublicCatalogSnapshot(
+    { id: 't-ord', businessName: 'Tienda Envíos', currency: 'MXN', status: 'active' },
+    [{ ...sampleProduct, id: 'p-bo', stock: 0, isBackorder: true, leadTime: '3 a 5 días hábiles' }]
+  );
+  assert.equal(snapshot.products[0].isBackorder, true);
+  assert.equal(snapshot.products[0].leadTime, '3 a 5 días hábiles');
+
+  assert.equal(getShippingStatusMeta('en_transito').label, 'En tránsito');
+
+  const sale: Sale = {
+    id: 's-ship',
+    folio: 'VTA-0099',
+    customerName: 'Carlos Méndez',
+    cashierName: 'Ana',
+    cashierUid: 'u1',
+    subtotal: 500,
+    discount: 0,
+    tax: 0,
+    total: 500,
+    paymentMethod: 'transferencia',
+    status: 'completada',
+    itemCount: 1,
+    itemsSummary: '1x Impresora Térmica',
+    fulfillmentType: 'pedido',
+    shippingStatus: 'en_transito',
+    shippingCarrier: 'Estafeta',
+    trackingNumber: 'EST-778899',
+    estimatedDelivery: '2026-12-28',
+    createdAt: '2026-12-23T12:00:00.000Z',
+  };
+  const msg = formatShippingUpdateWhatsApp(sale, 'MXN', 'Tienda Envíos');
+  assert.equal(msg.includes('En tránsito'), true);
+  assert.equal(msg.includes('Estafeta'), true);
+  assert.equal(msg.includes('EST-778899'), true);
+  assert.equal(msg.includes('VTA-0099'), true);
 });
 
 test('calculateCashChange detects valid change and shortfall', () => {
@@ -403,7 +500,7 @@ test('formatLicenseDeliveryWhatsApp, reminder, and buildLicensesCsv format outpu
   assert.equal(reminder.includes('KJ-ABCD-EFGH-2345'), true);
 
   const csv = buildLicensesCsv([tenant], now);
-  assert.equal(csv.startsWith('ID,Negocio,Titular,Clave,Estado'), true);
+  assert.equal(csv.startsWith('ID,Negocio,UsuarioAcceso,Titular,Clave,Estado'), true);
   assert.equal(csv.includes('"Papelería ""La Estrella"", SA"'), true);
   assert.equal(csv.includes('"Pago SPEI, sucursal 2"'), true);
 });
@@ -464,5 +561,295 @@ test('buildPublicCatalogSnapshot strips private fields and buildFacebookCatalogC
   assert.equal(fbCsv.includes('in stock,new,150.00 MXN'), true);
   assert.equal(fbCsv.includes('https://miusuario.github.io/kajapos/src/assets/images/cafe.jpg'), true);
 });
+
+test('resolveBrandingConfig sanitizes colors, contrast text, CSS vars, and syncs to public catalog', () => {
+  assert.equal(sanitizeHexColor('#abc'), '#AABBCC');
+  assert.equal(sanitizeHexColor('invalid', '#0F766E'), '#0F766E');
+  assert.equal(getContrastTextColor('#F8FAFC'), '#111827');
+  assert.equal(getContrastTextColor('#1D4ED8'), '#FFFFFF');
+
+  const branding = resolveBrandingConfig('Café Aurora', {
+    brandName: 'Aurora Coffee Roasters',
+    tagline: 'Café de especialidad y envíos locales',
+    primaryColor: '#c2410c',
+    headerStyle: 'brand',
+    sidebarStyle: 'dark',
+    cornerStyle: 'soft',
+    logoUrl: 'data:image/png;base64,iVBORw0KGgo=',
+    showLogoInCatalog: true,
+    showLogoInPos: true,
+    showLogoInTicket: true,
+    socialInstagram: '@auroraroasters',
+  });
+
+  assert.equal(branding.primaryColor, '#C2410C');
+  assert.equal(branding.headerStyle, 'brand');
+  assert.equal(branding.sidebarStyle, 'dark');
+  assert.equal(branding.cornerStyle, 'soft');
+
+  const vars = buildBrandCssVars(branding);
+  assert.equal(vars['--brand-primary'], '#C2410C');
+  assert.equal(vars['--brand-primary-text'], '#FFFFFF');
+
+  const catalog = buildPublicCatalogSnapshot(
+    { id: 'aurora', businessName: 'Café Aurora', currency: 'MXN', status: 'active' },
+    [sampleProduct],
+    { branding }
+  );
+
+  assert.equal(catalog.businessName, 'Aurora Coffee Roasters');
+  assert.equal(catalog.primaryColor, '#C2410C');
+  assert.equal(catalog.headerStyle, 'brand');
+  assert.equal(catalog.logoUrl, 'data:image/png;base64,iVBORw0KGgo=');
+  assert.equal(catalog.socialInstagram, '@auroraroasters');
+
+  const hiddenLogoCatalog = buildPublicCatalogSnapshot(
+    { id: 'aurora', businessName: 'Café Aurora', currency: 'MXN', status: 'active' },
+    [sampleProduct],
+    { branding: { ...branding, showLogoInCatalog: false } }
+  );
+  assert.equal(hiddenLogoCatalog.logoUrl, undefined);
+});
+
+test('multi-image product helper and storefront customer IDs work deterministically', async () => {
+  const multiProd: Product = {
+    ...sampleProduct,
+    imageUrl: 'https://cdn.example.com/1.jpg',
+    images: [
+      'https://cdn.example.com/1.jpg',
+      'https://cdn.example.com/2.jpg',
+      'https://cdn.example.com/3.jpg',
+      'https://cdn.example.com/4.jpg',
+      'https://cdn.example.com/5.jpg',
+      'https://cdn.example.com/6.jpg',
+    ],
+    description: 'Edición especial con envío rápido.',
+  };
+
+  const gallery = getProductImages(multiProd);
+  assert.equal(gallery.length, 5);
+  assert.equal(gallery[0], 'https://cdn.example.com/1.jpg');
+  assert.equal(gallery[4], 'https://cdn.example.com/5.jpg');
+
+  const catalog = buildPublicCatalogSnapshot(
+    { id: 'tienda-ml', businessName: 'Tienda ML', currency: 'MXN', status: 'active' },
+    [multiProd]
+  );
+  assert.equal(catalog.products[0].images?.length, 5);
+  assert.equal(catalog.products[0].description, 'Edición especial con envío rápido.');
+
+  assert.equal(normalizeCustomerPhone('+52 (55) 1234-5678'), '5512345678');
+  const credsA = await deriveCustomerCredentialIds('tienda-ml', '+52 55 1234 5678', 'salt123', 'secret');
+  const credsB = await deriveCustomerCredentialIds('tienda-ml', '5512345678', 'salt123', 'secret');
+  const credsWrong = await deriveCustomerCredentialIds('tienda-ml', '5512345678', 'salt123', 'wrong');
+  assert.equal(credsA.phoneHash, credsB.phoneHash);
+  assert.equal(credsA.accountId, credsB.accountId);
+  assert.notEqual(credsA.accountId, credsWrong.accountId);
+});
+
+test('buildPublicCatalogSnapshot publishes transfer details only when enableTransfer is enabled', () => {
+  const withTransfer = buildPublicCatalogSnapshot(
+    { id: 'tienda-tr', businessName: 'Tienda Transfer', currency: 'MXN', status: 'active' },
+    [sampleProduct],
+    {
+      enableTransfer: true,
+      bankName: 'BBVA Bancomer',
+      bankAccount: '0121 8000 1234 5678 90',
+      beneficiary: 'Tienda Transfer SA',
+    }
+  );
+  assert.equal(withTransfer.enableTransfer, true);
+  assert.equal(withTransfer.transferBank, 'BBVA Bancomer');
+  assert.equal(withTransfer.transferAccount, '0121 8000 1234 5678 90');
+  assert.equal(withTransfer.transferBeneficiary, 'Tienda Transfer SA');
+
+  const withoutTransfer = buildPublicCatalogSnapshot(
+    { id: 'tienda-tr', businessName: 'Tienda Transfer', currency: 'MXN', status: 'active' },
+    [sampleProduct],
+    {
+      enableTransfer: false,
+      bankName: 'BBVA Bancomer',
+      bankAccount: '0121 8000 1234 5678 90',
+      beneficiary: 'Tienda Transfer SA',
+    }
+  );
+  assert.equal(withoutTransfer.enableTransfer, undefined);
+  assert.equal(withoutTransfer.transferAccount, undefined);
+});
+
+test('product offers apply discounted price in cart, catalog, WhatsApp, and ticket descriptions', () => {
+  const activeOffer: Product = {
+    ...sampleProduct,
+    price: 200,
+    offerEnabled: true,
+    offerPrice: 150,
+    offerLabel: 'Promo Flash',
+    description: 'Tueste medio 500g recién molido',
+  };
+  const disabledOffer: Product = {
+    ...activeOffer,
+    id: 'p-off-2',
+    offerEnabled: false,
+  };
+  const invalidOffer: Product = {
+    ...activeOffer,
+    id: 'p-off-3',
+    offerPrice: 250,
+  };
+
+  assert.equal(isProductOfferActive(activeOffer), true);
+  assert.equal(getEffectiveUnitPrice(activeOffer), 150);
+  assert.equal(getOfferDiscountPercent(activeOffer), 25);
+
+  assert.equal(isProductOfferActive(disabledOffer), false);
+  assert.equal(getEffectiveUnitPrice(disabledOffer), 200);
+  assert.equal(getOfferDiscountPercent(disabledOffer), 0);
+
+  assert.equal(isProductOfferActive(invalidOffer), false);
+  assert.equal(getEffectiveUnitPrice(invalidOffer), 200);
+
+  const totals = calculateCartTotals([{ product: activeOffer, quantity: 2 }], 0, false, 16);
+  assert.equal(totals.subtotal, 300);
+  assert.equal(totals.total, 300);
+
+  const catalog = buildPublicCatalogSnapshot(
+    { id: 't-offer', businessName: 'Tienda Oferta', currency: 'MXN', status: 'active' },
+    [activeOffer, disabledOffer]
+  );
+  assert.equal(catalog.products[0].offerEnabled, true);
+  assert.equal(catalog.products[0].offerPrice, 150);
+  assert.equal(catalog.products[0].offerLabel, 'Promo Flash');
+  assert.equal(catalog.products[1].offerEnabled, undefined);
+  assert.equal(catalog.products[1].offerPrice, undefined);
+
+  const orderMsg = formatCatalogOrderWhatsApp(
+    catalog,
+    [{ product: catalog.products[0], quantity: 2 }],
+    'Luis',
+    ''
+  );
+  assert.equal(orderMsg.includes('[Promo Flash]'), true);
+  assert.equal(orderMsg.includes('$300.00'), true);
+
+  const sale: Sale = {
+    id: 's-desc',
+    folio: 'VTA-0123',
+    customerName: 'Sofía',
+    cashierName: 'Ana',
+    cashierUid: 'u1',
+    subtotal: 150,
+    discount: 0,
+    tax: 0,
+    total: 150,
+    paymentMethod: 'efectivo',
+    status: 'completada',
+    itemCount: 1,
+    itemsSummary: '1x Café Altura',
+    items: [
+      {
+        productId: 'p1',
+        name: 'Café Altura',
+        sku: 'CAF-01',
+        description: 'Tueste medio 500g recién molido',
+        quantity: 1,
+        unitPrice: 150,
+        originalUnitPrice: 200,
+        offerLabel: 'Promo Flash',
+        lineTotal: 150,
+      },
+    ],
+    createdAt: '2026-12-28T12:00:00.000Z',
+  };
+  const ticketText = formatSaleTicketWhatsApp(sale, 'MXN', undefined, 'Café Sol');
+  assert.equal(ticketText.includes('Tueste medio 500g recién molido'), true);
+  assert.equal(ticketText.includes('Promo Flash'), true);
+  assert.equal(ticketText.includes('antes $200.00'), true);
+});
+
+test('shipping history and order/delivery notification detectors work accurately', () => {
+  const h1 = appendShippingStatusHistory(undefined, {
+    status: 'por_pedir',
+    label: 'Pedido recibido',
+    createdAt: '2026-12-28T10:00:00.000Z',
+  });
+  const hDup = appendShippingStatusHistory(h1, {
+    status: 'por_pedir',
+    label: 'Pedido recibido',
+    createdAt: '2026-12-28T10:05:00.000Z',
+  });
+  assert.equal(hDup.length, 1);
+
+  const h2 = appendShippingStatusHistory(hDup, {
+    status: 'en_transito',
+    label: 'En tránsito',
+    carrier: 'DHL',
+    trackingNumber: 'DHL-99',
+    createdAt: '2026-12-28T11:00:00.000Z',
+  });
+  assert.equal(h2.length, 2);
+  assert.equal(h2[1].trackingNumber, 'DHL-99');
+
+  const msg = formatShippingNotificationMessage('PED-1234', 'en_transito', 'DHL', 'DHL-99');
+  assert.equal(msg.includes('PED-1234'), true);
+  assert.equal(msg.includes('En tránsito'), true);
+  assert.equal(msg.includes('DHL-99'), true);
+
+  const newOrders = detectNewPendingOrders(new Set(['o1']), [{ id: 'o1' }, { id: 'o2' }]);
+  assert.equal(newOrders.length, 1);
+  assert.equal(newOrders[0].id, 'o2');
+
+  const prevSig = buildTrackingSignature({
+    status: 'paid',
+    shippingStatus: 'por_pedir',
+  });
+  const changes = detectTrackingStatusChanges(
+    { 't1:o1': prevSig },
+    [
+      {
+        id: 'o1',
+        folio: 'PED-1001',
+        tenantId: 't1',
+        itemCount: 1,
+        estimatedTotal: 200,
+        currency: 'MXN',
+        status: 'paid',
+        shippingStatus: 'en_transito',
+        shippingCarrier: 'Estafeta',
+        trackingNumber: 'EST-55',
+        createdAt: '2026-12-28T10:00:00.000Z',
+      },
+    ]
+  );
+  assert.equal(changes.length, 1);
+  assert.equal(changes[0].title, 'Envío: En tránsito');
+  assert.equal(changes[0].message.includes('EST-55'), true);
+});
+
+test('3-app architecture definitions and notification deep-links stay distinct and valid', () => {
+  const apps = getKajaAppDefinitions('https://kajapos.example.com/', 'tienda-norte');
+  assert.equal(apps.length, 3);
+  assert.deepEqual(
+    apps.map((a) => a.androidPackageId),
+    ['com.kajapos.vendedor', 'com.kajapos.tienda', 'com.kajapos.admin']
+  );
+  assert.deepEqual(
+    apps.map((a) => a.manifestPath),
+    ['/manifest.webmanifest', '/manifest-tienda.webmanifest', '/manifest-admin.webmanifest']
+  );
+  assert.equal(apps[0].url, 'https://kajapos.example.com/?app=vendedor');
+  assert.equal(apps[1].url, 'https://kajapos.example.com/catalogo.html?negocio=tienda-norte');
+  assert.equal(apps[2].url, 'https://kajapos.example.com/admin.html');
+
+  assert.equal(resolveNotificationDeepLink('vendedor'), '/?app=vendedor&pedidos=1');
+  assert.equal(
+    resolveNotificationDeepLink('tienda', { tenantId: 'tienda-norte' }),
+    '/catalogo.html?compras=1&negocio=tienda-norte'
+  );
+  assert.equal(resolveNotificationDeepLink('admin'), '/admin.html');
+});
+
+
+
+
 
 

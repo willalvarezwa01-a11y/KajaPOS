@@ -1,31 +1,38 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
+  Bell,
   CreditCard,
-  KeyRound,
   LogOut,
   Menu,
   Package,
+  Palette,
   Receipt,
-  Settings2,
   ShoppingCart,
   Store,
   Users,
+  Volume2,
+  VolumeX,
   Wallet,
   X,
 } from 'lucide-react';
 import type {
   ActiveTab,
   CartItem,
+  CashClosure,
   CreditAccount,
   CreditFrequency,
   Customer,
+  FulfillmentType,
   PaymentMethodAbono,
   PaymentMethodSale,
   PaymentRecord,
   PaymentSettings,
+  PendingOrder,
+  PendingOrderStatus,
   Product,
   Sale,
+  ShippingStatus,
   Tenant,
   TenantDatabase,
   TenantMember,
@@ -34,29 +41,62 @@ import type {
 import { SEED_DATABASES, SEED_TENANTS } from './data/seedData';
 import {
   applyAbonoToCredit,
+  buildBrandCssVars,
   buildCreditSchedule,
   buildPublicCatalogSnapshot,
   calculateCartTotals,
   canPerform,
+  detectNewPendingOrders,
   evaluateLicenseStatus,
+  formatCurrency,
   generateFolio,
   generateLicenseKey,
+  getBrandCornerClasses,
+  getBusinessInitials,
+  getDefaultBrandingConfig,
   getDefaultTicketConfig,
+  getEffectiveProductStock,
+  getEffectiveUnitPrice,
+  getShippingStatusMeta,
+  getTenantClientUsername,
+  hexToRgba,
+  isProductOfferActive,
+  isSuperAdminEmail,
+  normalizeCustomerPhone,
+  normalizeUsername,
+  resolveBrandingConfig,
+  resolveNotificationDeepLink,
   roleLabel,
   roundMoney,
   SUPER_ADMIN_EMAIL,
 } from './utils/posMath';
+import {
+  getBrowserNotificationPermission,
+  playSoftNotificationChime,
+  requestBrowserNotificationPermission,
+  sendBrowserNotification,
+} from './utils/notifyUtils';
 import { auth, signInWithGoogle, signOutUser, testConnection } from './lib/firebase';
 import {
   deleteTenantDoc,
+  deleteTenantSalesBatchCloud,
   ensureAdminMarker,
   fetchAllTenantsForAdmin,
+  fetchStorefrontCustomerAccountsCloud,
   fetchUserTenants,
+  loadLocalPendingOrders,
   loadTenantDatabaseFromCloud,
   savePaymentSettingsCloud,
   savePublicCatalogCloud,
   saveTenantToCloud,
+  STORAGE_KEY_LOCAL_CUST_VAULTS,
+  STORAGE_KEY_PENDING_ORDERS,
+  subscribePendingOrdersCloud,
   subscribeTenantLicense,
+  syncOrderTrackingShippingCloud,
+  updateLocalOrderTracking,
+  updateLocalPendingOrderStatus,
+  updatePendingOrderStatusCloud,
   upsertTenantDoc,
 } from './lib/firestoreStore';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -68,12 +108,46 @@ import { CreditsView } from './components/CreditsView';
 import { SalesView } from './components/SalesView';
 import { UsersView } from './components/UsersView';
 import { GatewayView } from './components/GatewayView';
-import { LicenseStatusView } from './components/LicenseStatusView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { ShareCatalogModal } from './components/ShareCatalogModal';
 
 const STORAGE_KEY_TENANTS = 'kajapos_tenants_v2';
 const STORAGE_KEY_DBS = 'kajapos_dbs_v2';
+const STORAGE_KEY_SESSION = 'kajapos_license_session_v1';
+const STORAGE_KEY_LAST_MODE = 'kajapos_last_mode_v1';
+const STORAGE_KEY_ACTIVE_TENANT = 'kajapos_active_tenant_v1';
+const STORAGE_KEY_ACTIVE_TAB = 'kajapos_active_tab_v1';
+const STORAGE_KEY_CASHIER_SESSIONS = 'kajapos_cashier_sessions_v1';
+const STORAGE_KEY_SALES_SESSIONS = 'kajapos_sales_sessions_v1';
+const STORAGE_KEY_ORDER_SOUND_MUTED = 'kajapos_order_sound_muted_v1';
+
+interface SavedLicenseSession {
+  tenantId: string;
+  licenseKey: string;
+  clientUsername: string;
+  activatedAt: string;
+}
+
+function loadSavedSession(): SavedLicenseSession | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_SESSION);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SavedLicenseSession;
+    if (!parsed?.tenantId || !parsed?.licenseKey || !parsed?.clientUsername) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function saveSession(session: SavedLicenseSession | null) {
+  try {
+    if (session) localStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify(session));
+    else localStorage.removeItem(STORAGE_KEY_SESSION);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function loadLocal<T>(key: string, fallback: T): T {
   try {
@@ -93,6 +167,7 @@ function emptyDatabase(businessName: string, ownerEmail: string, ownerUid: strin
     sales: [],
     credits: [],
     payments: [],
+    cashClosures: [],
     members: [
       {
         id: `mem-${Date.now()}`,
@@ -119,6 +194,7 @@ function emptyDatabase(businessName: string, ownerEmail: string, ownerUid: strin
       taxEnabled: true,
       taxRate: 16,
       ticket: getDefaultTicketConfig(businessName),
+      branding: getDefaultBrandingConfig(businessName),
       updatedAt: now,
     },
   };
@@ -130,11 +206,34 @@ function KajaPOSApp() {
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
+  const [licenseSession, setLicenseSession] = useState<SavedLicenseSession | null>(() => {
+    const saved = loadSavedSession();
+    if (!saved) return null;
+    const storedTenants = loadLocal<Tenant[]>(STORAGE_KEY_TENANTS, SEED_TENANTS);
+    const exists = storedTenants.some(
+      (t) =>
+        t.id === saved.tenantId &&
+        t.licenseKey.toUpperCase() === saved.licenseKey.toUpperCase()
+    );
+    return exists ? saved : null;
+  });
+
   const [mode, setMode] = useState<'landing' | 'demo' | 'cloud'>(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       if (params.get('autostart') === '1') return 'demo';
     }
+    const saved = loadSavedSession();
+    if (saved) {
+      const storedTenants = loadLocal<Tenant[]>(STORAGE_KEY_TENANTS, SEED_TENANTS);
+      const exists = storedTenants.some(
+        (t) =>
+          t.id === saved.tenantId &&
+          t.licenseKey.toUpperCase() === saved.licenseKey.toUpperCase()
+      );
+      if (exists) return 'demo';
+    }
+    if (loadLocal<string>(STORAGE_KEY_LAST_MODE, '') === 'demo') return 'demo';
     return 'landing';
   });
 
@@ -146,18 +245,112 @@ function KajaPOSApp() {
   );
   const [activeTenantId, setActiveTenantId] = useState<string>(() => {
     const stored = loadLocal<Tenant[]>(STORAGE_KEY_TENANTS, SEED_TENANTS);
+    const saved = loadSavedSession();
+    if (saved) {
+      const matched = stored.find(
+        (t) =>
+          t.id === saved.tenantId &&
+          t.licenseKey.toUpperCase() === saved.licenseKey.toUpperCase()
+      );
+      if (matched) return matched.id;
+    }
+    const lastId = loadLocal<string>(STORAGE_KEY_ACTIVE_TENANT, '');
+    if (lastId && stored.some((t) => t.id === lastId)) return lastId;
     return stored[0]?.id || SEED_TENANTS[0].id;
   });
-  const [activeTab, setActiveTab] = useState<ActiveTab>('pos');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
+    if (typeof window !== 'undefined') {
+      const p = new URLSearchParams(window.location.search);
+      if (p.get('pedidos') === '1') return 'pos';
+    }
+    const savedTab = loadLocal<string>(STORAGE_KEY_ACTIVE_TAB, 'pos');
+    const valid: ActiveTab[] = ['pos', 'inventory', 'credits', 'sales', 'users', 'gateway'];
+    return valid.includes(savedTab as ActiveTab) ? (savedTab as ActiveTab) : 'pos';
+  });
+  const [cashierSessions, setCashierSessions] = useState<Record<string, string>>(() =>
+    loadLocal<Record<string, string>>(STORAGE_KEY_CASHIER_SESSIONS, {})
+  );
+  const [salesSessions, setSalesSessions] = useState<Record<string, string>>(() =>
+    loadLocal<Record<string, string>>(STORAGE_KEY_SALES_SESSIONS, {})
+  );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [shareCatalogOpen, setShareCatalogOpen] = useState(false);
+  const [pendingOrders, setPendingOrders] = useState<PendingOrder[]>([]);
+  const [openOrdersSignal, setOpenOrdersSignal] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const p = new URLSearchParams(window.location.search);
+      if (p.get('pedidos') === '1') return 1;
+    }
+    return 0;
+  });
+  const [orderBellOpen, setOrderBellOpen] = useState(false);
+  const [unreadOrderAlerts, setUnreadOrderAlerts] = useState(0);
+  const [alertSoundMuted, setAlertSoundMuted] = useState<boolean>(() =>
+    loadLocal<boolean>(STORAGE_KEY_ORDER_SOUND_MUTED, false)
+  );
+  const [notifPermission, setNotifPermission] = useState(() =>
+    getBrowserNotificationPermission()
+  );
   const [toast, setToast] = useState<string | null>(null);
+  const [toastAction, setToastAction] = useState<{ label: string; onClick: () => void } | null>(
+    null
+  );
   const [cloudLoading, setCloudLoading] = useState(false);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2800);
-  }, []);
+  const seenOrderIdsRef = useRef<Set<string> | null>(null);
+  const alertSoundMutedRef = useRef(alertSoundMuted);
+  const orderBellRef = useRef<HTMLDivElement | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    alertSoundMutedRef.current = alertSoundMuted;
+    try {
+      localStorage.setItem(STORAGE_KEY_ORDER_SOUND_MUTED, JSON.stringify(alertSoundMuted));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [alertSoundMuted]);
+
+  useEffect(() => {
+    if (!orderBellOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (orderBellRef.current && !orderBellRef.current.contains(e.target as Node)) {
+        setOrderBellOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [orderBellOpen]);
+
+  const showToast = useCallback(
+    (msg: string, action?: { label: string; onClick: () => void }) => {
+      setToast(msg);
+      setToastAction(action || null);
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = window.setTimeout(
+        () => {
+          setToast((cur) => (cur === msg ? null : cur));
+          setToastAction(null);
+        },
+        action ? 6500 : 2800
+      );
+    },
+    []
+  );
+
+  // Persist navigation & session state so refreshes never force logging in again
+  useEffect(() => {
+    try {
+      if (mode === 'demo') localStorage.setItem(STORAGE_KEY_LAST_MODE, JSON.stringify('demo'));
+      else if (mode === 'landing') localStorage.removeItem(STORAGE_KEY_LAST_MODE);
+      localStorage.setItem(STORAGE_KEY_ACTIVE_TENANT, JSON.stringify(activeTenantId));
+      localStorage.setItem(STORAGE_KEY_ACTIVE_TAB, JSON.stringify(activeTab));
+      localStorage.setItem(STORAGE_KEY_CASHIER_SESSIONS, JSON.stringify(cashierSessions));
+      localStorage.setItem(STORAGE_KEY_SALES_SESSIONS, JSON.stringify(salesSessions));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [mode, activeTenantId, activeTab, cashierSessions, salesSessions]);
 
   // Persist demo state locally
   useEffect(() => {
@@ -170,6 +363,157 @@ function KajaPOSApp() {
       }
     }
   }, [tenants, databases, mode]);
+
+  // Listen to incoming customer self-orders (Firestore live sync in cloud mode + localStorage cross-tab in demo)
+  useEffect(() => {
+    const tid = activeTenantId;
+    seenOrderIdsRef.current = null;
+    setUnreadOrderAlerts(0);
+    setOrderBellOpen(false);
+
+    if (!tid || mode === 'landing') {
+      setPendingOrders([]);
+      return;
+    }
+
+    const handleIncomingOrders = (orders: PendingOrder[]) => {
+      setPendingOrders(orders);
+      const prevSeen = seenOrderIdsRef.current;
+      const nextSeen = new Set(orders.map((o) => o.id));
+      seenOrderIdsRef.current = nextSeen;
+
+      if (prevSeen === null) return;
+      const newOrders = detectNewPendingOrders(prevSeen, orders);
+      if (newOrders.length > 0) {
+        const latest = newOrders[0];
+        setUnreadOrderAlerts((prev) => prev + newOrders.length);
+        if (!alertSoundMutedRef.current) {
+          playSoftNotificationChime();
+        }
+        const totalLabel = formatCurrency(latest.estimatedTotal, latest.currency);
+        const title =
+          newOrders.length === 1
+            ? `Nuevo pedido web · ${latest.folio}`
+            : `${newOrders.length} nuevos pedidos web`;
+        const body =
+          newOrders.length === 1
+            ? `${latest.customerName} pidió ${latest.itemCount} art. (${totalLabel})`
+            : `Último: ${latest.customerName} · ${totalLabel}`;
+        sendBrowserNotification(title, body, {
+          tag: `kajapos-order-${latest.id}`,
+          url: resolveNotificationDeepLink('vendedor'),
+          icon: '/pwa-192x192.png',
+        });
+        showToast(`${title}: ${latest.customerName} (${totalLabel})`, {
+          label: 'Ver pedido',
+          onClick: () => {
+            setActiveTab('pos');
+            setUnreadOrderAlerts(0);
+            setOpenOrdersSignal((s) => s + 1);
+          },
+        });
+      }
+    };
+
+    const mergeLocal = () => {
+      const localList = loadLocalPendingOrders(tid).filter(
+        (o) => o.status === 'pending' || o.status === 'loaded'
+      );
+      handleIncomingOrders(localList);
+    };
+
+    if (mode === 'cloud') {
+      const unsub = subscribePendingOrdersCloud(tid, (cloudOrders) => {
+        handleIncomingOrders(cloudOrders);
+      });
+      return () => unsub();
+    }
+
+    mergeLocal();
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEY_PENDING_ORDERS) mergeLocal();
+    };
+    window.addEventListener('storage', onStorage);
+    const interval = window.setInterval(mergeLocal, 2500);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.clearInterval(interval);
+    };
+  }, [activeTenantId, mode, showToast]);
+
+  // Sync self-registered storefront customers into POS Clientes automatically
+  useEffect(() => {
+    const tid = activeTenantId;
+    if (!tid || mode === 'landing') return;
+    let cancelled = false;
+
+    const syncStoreCustomers = async () => {
+      if (mode === 'cloud' && !user) return;
+      try {
+        const accounts = await fetchStorefrontCustomerAccountsCloud(tid);
+        if (cancelled || accounts.length === 0) return;
+
+        setDatabases((prev) => {
+          const curDb = prev[tid];
+          if (!curDb) return prev;
+          const existingAccountIds = new Set(
+            curDb.customers.map((c) => c.accountId).filter((v): v is string => Boolean(v))
+          );
+          const existingPhones = new Set(
+            curDb.customers.map((c) => normalizeCustomerPhone(c.phone)).filter(Boolean)
+          );
+
+          const toAdd: Customer[] = [];
+          for (const acc of accounts) {
+            const normPhone = normalizeCustomerPhone(acc.phone);
+            if (existingAccountIds.has(acc.id) || (normPhone && existingPhones.has(normPhone))) {
+              continue;
+            }
+            existingAccountIds.add(acc.id);
+            if (normPhone) existingPhones.add(normPhone);
+            toAdd.push({
+              id: acc.id,
+              accountId: acc.id,
+              name: acc.name,
+              phone: acc.phone,
+              ...(acc.email ? { email: acc.email } : {}),
+              ...(acc.shippingAddress ? { address: acc.shippingAddress } : {}),
+              creditLimit: 0,
+              usedCredit: 0,
+              notes: 'Cliente registrado desde tienda en línea',
+              createdAt: acc.createdAt,
+            });
+          }
+
+          if (toAdd.length === 0) return prev;
+          if (mode === 'cloud') {
+            for (const c of toAdd) {
+              upsertTenantDoc(tid, 'customers', c).catch(console.error);
+            }
+          }
+          return {
+            ...prev,
+            [tid]: {
+              ...curDb,
+              customers: [...toAdd, ...curDb.customers],
+            },
+          };
+        });
+      } catch {
+        // Ignore if non-owner role doesn't have list permission on customerAccounts
+      }
+    };
+
+    syncStoreCustomers();
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEY_LOCAL_CUST_VAULTS) syncStoreCustomers();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [activeTenantId, mode, user]);
 
   // Startup Firebase connectivity check + Auth state listener
   useEffect(() => {
@@ -185,7 +529,7 @@ function KajaPOSApp() {
         setCloudLoading(true);
         try {
           const email = nextUser.email || '';
-          const isAdmin = email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
+          const isAdmin = isSuperAdminEmail(email);
           if (isAdmin) {
             await ensureAdminMarker(nextUser.uid, email);
           }
@@ -268,6 +612,7 @@ function KajaPOSApp() {
             sales: dbData.sales,
             credits: dbData.credits,
             payments: dbData.payments,
+            cashClosures: dbData.cashClosures || [],
             members: dbData.members.length > 0 ? dbData.members : fallback.members,
             settings: dbData.settings ?? fallback.settings,
           },
@@ -303,29 +648,62 @@ function KajaPOSApp() {
     );
   }, [databases, activeTenant]);
 
+  const activeCashier: TenantMember | null = useMemo(() => {
+    if (!activeTenant) return null;
+    const savedId = cashierSessions[activeTenant.id];
+    if (!savedId) return null;
+    return activeDb.members.find((m) => m.id === savedId && m.active) || null;
+  }, [activeTenant, cashierSessions, activeDb.members]);
+
+  const activeSalesMember: TenantMember | null = useMemo(() => {
+    if (!activeTenant) return null;
+    const savedId = salesSessions[activeTenant.id];
+    if (!savedId) return null;
+    return activeDb.members.find((m) => m.id === savedId && m.active) || null;
+  }, [activeTenant, salesSessions, activeDb.members]);
+
   const isSuperAdmin = useMemo(() => {
-    if (mode === 'demo') return true;
-    return (user?.email || '').toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
-  }, [mode, user]);
+    if (mode === 'demo' && !licenseSession) return true;
+    return isSuperAdminEmail(user?.email);
+  }, [mode, user, licenseSession]);
 
   const currentRole: UserRole = useMemo(() => {
-    if (isSuperAdmin) return 'owner';
+    if (isSuperAdmin || licenseSession) return 'owner';
     const member = activeDb.members.find(
-      (m) => m.uid === user?.uid || m.email.toLowerCase() === (user?.email || '').toLowerCase()
+      (m) => m.uid === user?.uid || (m.email || '').toLowerCase() === (user?.email || '').toLowerCase()
     );
     return member?.role || 'owner';
-  }, [isSuperAdmin, activeDb.members, user]);
+  }, [isSuperAdmin, licenseSession, activeDb.members, user]);
 
   const currentUserName = useMemo(() => {
     if (user?.displayName) return user.displayName;
     const owner = activeDb.members.find((m) => m.role === 'owner');
-    return owner?.name || 'Administrador';
-  }, [user, activeDb.members]);
+    if (owner?.name) return owner.name;
+    if (licenseSession) return `@${licenseSession.clientUsername}`;
+    return 'Administrador';
+  }, [user, activeDb.members, licenseSession]);
 
   const licenseEval = useMemo(
-    () => (activeTenant ? evaluateLicenseStatus(activeTenant) : { usable: false, reason: 'expired' as const, label: 'Sin licencia', daysLeft: 0 }),
+    () => (activeTenant ? evaluateLicenseStatus(activeTenant) : { usable: false, reason: 'expired' as const, label: 'Pausada', daysLeft: 0 }),
     [activeTenant]
   );
+
+  const activeBranding = useMemo(
+    () =>
+      resolveBrandingConfig(
+        activeTenant?.businessName || 'KajaPOS',
+        activeDb.settings.branding,
+        activeDb.settings.ticket
+      ),
+    [activeTenant?.businessName, activeDb.settings.branding, activeDb.settings.ticket]
+  );
+
+  const brandCssVars = useMemo(() => buildBrandCssVars(activeBranding), [activeBranding]);
+  const brandCorner = useMemo(
+    () => getBrandCornerClasses(activeBranding.cornerStyle),
+    [activeBranding.cornerStyle]
+  );
+  const displayBrandName = activeBranding.brandName || activeTenant?.businessName || 'KajaPOS';
 
   const updateActiveDb = useCallback(
     (updater: (prev: TenantDatabase) => TenantDatabase) => {
@@ -355,18 +733,71 @@ function KajaPOSApp() {
     }
   };
 
-  const handleUnlockWithKey = (licenseKey: string): { ok: boolean; error?: string } => {
-    const match = tenants.find((t) => t.licenseKey.toUpperCase() === licenseKey.toUpperCase());
-    if (!match) {
-      return { ok: false, error: 'Clave no encontrada en el sistema. Verifica tu licencia.' };
+  const handleCheckClientUsername = (
+    rawUsername: string
+  ): { ok: true; username: string; businessName: string } | { ok: false; error: string } => {
+    const clean = normalizeUsername(rawUsername);
+    if (!clean) {
+      return { ok: false, error: 'Ingresa un usuario válido (letras, números, punto o guion).' };
     }
+    const match = tenants.find((t) => getTenantClientUsername(t) === clean);
+    if (!match) {
+      return {
+        ok: false,
+        error: `No se encontró ninguna sucursal con el usuario @${clean}.`,
+      };
+    }
+    return {
+      ok: true,
+      username: getTenantClientUsername(match),
+      businessName: match.businessName,
+    };
+  };
+
+  const handleUnlockWithKey = (
+    rawUsername: string,
+    licenseKey: string
+  ): { ok: boolean; error?: string } => {
+    const cleanUser = normalizeUsername(rawUsername);
+    const cleanKey = licenseKey.trim().toUpperCase();
+    const match = tenants.find((t) => getTenantClientUsername(t) === cleanUser);
+    if (!match) {
+      return { ok: false, error: 'Usuario no encontrado. Verifica e intenta de nuevo.' };
+    }
+    if (match.licenseKey.toUpperCase() !== cleanKey) {
+      return {
+        ok: false,
+        error: `La clave ingresada no corresponde al usuario @${cleanUser}.`,
+      };
+    }
+    const nextSession: SavedLicenseSession = {
+      tenantId: match.id,
+      licenseKey: match.licenseKey,
+      clientUsername: cleanUser,
+      activatedAt: new Date().toISOString(),
+    };
+    saveSession(nextSession);
+    setLicenseSession(nextSession);
     setActiveTenantId(match.id);
     setMode('demo');
     setActiveTab('pos');
+    showToast(`Bienvenido a ${match.businessName}.`);
     return { ok: true };
   };
 
   const handleLogout = async () => {
+    saveSession(null);
+    setLicenseSession(null);
+    setCashierSessions({});
+    setSalesSessions({});
+    try {
+      localStorage.removeItem(STORAGE_KEY_LAST_MODE);
+      localStorage.removeItem(STORAGE_KEY_ACTIVE_TAB);
+      localStorage.removeItem(STORAGE_KEY_CASHIER_SESSIONS);
+      localStorage.removeItem(STORAGE_KEY_SALES_SESSIONS);
+    } catch {
+      // Ignore storage errors
+    }
     if (mode === 'cloud') {
       await signOutUser();
     }
@@ -385,6 +816,7 @@ function KajaPOSApp() {
     customerPhone?: string;
     amountPaid?: number;
     changeDue?: number;
+    pendingOrderId?: string;
     creditConfig?: {
       downPayment: number;
       installmentCount: number;
@@ -392,6 +824,12 @@ function KajaPOSApp() {
       interestRate: number;
     };
     gatewayRef?: string;
+    fulfillmentType?: FulfillmentType;
+    shippingStatus?: ShippingStatus;
+    shippingCarrier?: string;
+    trackingNumber?: string;
+    estimatedDelivery?: string;
+    shippingNotes?: string;
   }): Sale | null => {
     if (!activeTenant) return null;
     const totals = calculateCartTotals(
@@ -402,14 +840,30 @@ function KajaPOSApp() {
     );
     const now = new Date().toISOString();
     const folio = generateFolio('VTA', activeDb.sales.length + 1);
-    const lineItems = payload.items.map(({ product, quantity }) => ({
-      productId: product.id,
-      name: product.name,
-      sku: product.sku,
-      quantity,
-      unitPrice: product.price,
-      lineTotal: roundMoney(product.price * quantity),
-    }));
+    const lineItems = payload.items.map(({ product, quantity }) => {
+      const offerActive = isProductOfferActive(product);
+      const unitPrice = getEffectiveUnitPrice(product);
+      return {
+        productId: product.id,
+        name: product.name,
+        sku: product.sku,
+        quantity,
+        unitPrice,
+        lineTotal: roundMoney(unitPrice * quantity),
+        ...(product.description?.trim()
+          ? { description: product.description.trim().slice(0, 600) }
+          : {}),
+        ...(offerActive ? { originalUnitPrice: roundMoney(product.price) } : {}),
+        ...(offerActive && product.offerLabel ? { offerLabel: product.offerLabel.slice(0, 40) } : {}),
+        ...(product.taxMode ? { taxMode: product.taxMode } : {}),
+        ...(product.taxRate !== undefined ? { taxRate: product.taxRate } : {}),
+        ...(product.isBackorder ? { isBackorder: true } : {}),
+        ...(product.isBackorder && product.leadTime ? { leadTime: product.leadTime } : {}),
+      };
+    });
+    const hasBackorder = payload.items.some((i) => i.product.isBackorder);
+    const fulfillmentType: FulfillmentType =
+      payload.fulfillmentType || (hasBackorder ? 'pedido' : 'inmediata');
 
     const sale: Sale = {
       id: `sale-${Date.now()}`,
@@ -417,8 +871,9 @@ function KajaPOSApp() {
       customerId: payload.customerId,
       customerName: payload.customerName,
       customerPhone: payload.customerPhone,
-      cashierName: currentUserName,
-      cashierUid: user?.uid || 'demo-owner',
+      ...(payload.pendingOrderId ? { pendingOrderId: payload.pendingOrderId } : {}),
+      cashierName: activeCashier?.name || currentUserName,
+      cashierUid: activeCashier?.id || user?.uid || 'demo-owner',
       subtotal: totals.subtotal,
       discount: totals.discount,
       tax: totals.tax,
@@ -430,13 +885,51 @@ function KajaPOSApp() {
       itemCount: totals.itemCount,
       itemsSummary: payload.items.map((i) => `${i.quantity}x ${i.product.name}`).join(', '),
       items: lineItems,
+      ...(fulfillmentType === 'pedido'
+        ? {
+            fulfillmentType: 'pedido' as const,
+            shippingStatus: payload.shippingStatus || ('por_pedir' as const),
+            ...(payload.shippingCarrier ? { shippingCarrier: payload.shippingCarrier.slice(0, 60) } : {}),
+            ...(payload.trackingNumber ? { trackingNumber: payload.trackingNumber.slice(0, 80) } : {}),
+            ...(payload.estimatedDelivery ? { estimatedDelivery: payload.estimatedDelivery.slice(0, 40) } : {}),
+            ...(payload.shippingNotes ? { shippingNotes: payload.shippingNotes.slice(0, 240) } : {}),
+            shippingUpdatedAt: now,
+          }
+        : {}),
       createdAt: now,
     };
 
-    const updatedProducts: Product[] = activeDb.products.map((p) => {
-      const hit = payload.items.find((i) => i.product.id === p.id);
-      if (!hit) return p;
-      return { ...p, stock: Math.max(0, p.stock - hit.quantity), updatedAt: now };
+    const deductedByProductId: Record<string, number> = {};
+    for (const item of payload.items) {
+      if (item.product.isBackorder) continue;
+      if (item.product.isKit && item.product.kitItems && item.product.kitItems.length > 0) {
+        for (const comp of item.product.kitItems) {
+          const qtyToDeduct = Math.max(1, Math.floor(comp.quantity)) * item.quantity;
+          deductedByProductId[comp.productId] =
+            (deductedByProductId[comp.productId] || 0) + qtyToDeduct;
+        }
+      } else {
+        deductedByProductId[item.product.id] =
+          (deductedByProductId[item.product.id] || 0) + item.quantity;
+      }
+    }
+
+    const baseUpdated: Product[] = activeDb.products.map((p) => {
+      const deduct = deductedByProductId[p.id];
+      if (!deduct) return p;
+      return { ...p, stock: Math.max(0, p.stock - deduct), updatedAt: now };
+    });
+
+    // Keep stored stock on kits synced with their live component availability
+    const touchedIds = new Set<string>(Object.keys(deductedByProductId));
+    const updatedProducts: Product[] = baseUpdated.map((p) => {
+      if (!p.isKit) return p;
+      const syncedStock = getEffectiveProductStock(p, baseUpdated);
+      if (syncedStock !== p.stock) {
+        touchedIds.add(p.id);
+        return { ...p, stock: syncedStock, updatedAt: now };
+      }
+      return p;
     });
 
     let newCredit: CreditAccount | null = null;
@@ -487,8 +980,8 @@ function KajaPOSApp() {
 
     if (mode === 'cloud') {
       upsertTenantDoc(activeTenant.id, 'sales', sale).catch(console.error);
-      for (const item of payload.items) {
-        const up = updatedProducts.find((p) => p.id === item.product.id);
+      for (const pid of touchedIds) {
+        const up = updatedProducts.find((p) => p.id === pid);
         if (up) upsertTenantDoc(activeTenant.id, 'products', up).catch(console.error);
       }
       if (newCredit) {
@@ -496,10 +989,144 @@ function KajaPOSApp() {
         const upCust = updatedCustomers.find((c) => c.id === payload.customerId);
         if (upCust) upsertTenantDoc(activeTenant.id, 'customers', upCust).catch(console.error);
       }
+      savePublicCatalogCloud(
+        buildPublicCatalogSnapshot(activeTenant, updatedProducts, activeDb.settings)
+      ).catch(console.error);
+    }
+
+    if (payload.pendingOrderId) {
+      updateLocalPendingOrderStatus(payload.pendingOrderId, 'paid');
+      setPendingOrders((prev) => prev.filter((o) => o.id !== payload.pendingOrderId));
+      const paidExtra = {
+        saleFolio: folio,
+        ...(sale.shippingStatus
+          ? { shippingStatus: sale.shippingStatus }
+          : { shippingStatus: 'listo' as ShippingStatus }),
+        ...(payload.shippingCarrier ? { shippingCarrier: payload.shippingCarrier } : {}),
+        ...(payload.trackingNumber ? { trackingNumber: payload.trackingNumber } : {}),
+        ...(payload.estimatedDelivery ? { estimatedDelivery: payload.estimatedDelivery } : {}),
+      };
+      updateLocalOrderTracking(payload.pendingOrderId, { status: 'paid', ...paidExtra });
+      if (mode === 'cloud') {
+        updatePendingOrderStatusCloud(
+          activeTenant.id,
+          payload.pendingOrderId,
+          'paid',
+          paidExtra
+        ).catch(console.error);
+      }
     }
 
     showToast(`Venta ${folio} registrada correctamente.`);
     return sale;
+  };
+
+  const handleUpdatePendingOrderStatus = (orderId: string, status: PendingOrderStatus) => {
+    if (!activeTenant) return;
+    updateLocalPendingOrderStatus(orderId, status);
+    updateLocalOrderTracking(orderId, { status });
+    setPendingOrders((prev) =>
+      status === 'paid' || status === 'cancelled'
+        ? prev.filter((o) => o.id !== orderId)
+        : prev.map((o) => (o.id === orderId ? { ...o, status } : o))
+    );
+    if (mode === 'cloud') {
+      updatePendingOrderStatusCloud(activeTenant.id, orderId, status).catch(console.error);
+    }
+  };
+
+  const handleUpdateSaleShipping = (
+    saleId: string,
+    patch: {
+      fulfillmentType: FulfillmentType;
+      shippingStatus: ShippingStatus;
+      shippingCarrier?: string;
+      trackingNumber?: string;
+      estimatedDelivery?: string;
+      shippingNotes?: string;
+    }
+  ) => {
+    if (!activeTenant) return;
+    const target = activeDb.sales.find((s) => s.id === saleId);
+    if (!target) return;
+    const now = new Date().toISOString();
+    const updated: Sale = {
+      ...target,
+      fulfillmentType: patch.fulfillmentType,
+      shippingStatus: patch.shippingStatus,
+      shippingCarrier: patch.shippingCarrier?.slice(0, 60) || undefined,
+      trackingNumber: patch.trackingNumber?.slice(0, 80) || undefined,
+      estimatedDelivery: patch.estimatedDelivery?.slice(0, 40) || undefined,
+      shippingNotes: patch.shippingNotes?.slice(0, 240) || undefined,
+      shippingUpdatedAt: now,
+    };
+    updateActiveDb((prev) => ({
+      ...prev,
+      sales: prev.sales.map((s) => (s.id === saleId ? updated : s)),
+    }));
+    if (mode === 'cloud') {
+      upsertTenantDoc(activeTenant.id, 'sales', updated).catch(console.error);
+    }
+    if (updated.pendingOrderId) {
+      updateLocalOrderTracking(
+        updated.pendingOrderId,
+        {
+          status: 'paid',
+          shippingStatus: patch.shippingStatus,
+          shippingCarrier: updated.shippingCarrier,
+          trackingNumber: updated.trackingNumber,
+          estimatedDelivery: updated.estimatedDelivery,
+          saleFolio: updated.folio,
+        },
+        {
+          status: patch.shippingStatus,
+          label: getShippingStatusMeta(patch.shippingStatus).label,
+          createdAt: now,
+          ...(updated.shippingNotes ? { note: updated.shippingNotes } : {}),
+          ...(updated.shippingCarrier ? { carrier: updated.shippingCarrier } : {}),
+          ...(updated.trackingNumber ? { trackingNumber: updated.trackingNumber } : {}),
+        }
+      );
+      if (mode === 'cloud') {
+        syncOrderTrackingShippingCloud(activeTenant.id, updated.pendingOrderId, {
+          shippingStatus: patch.shippingStatus,
+          shippingCarrier: updated.shippingCarrier,
+          trackingNumber: updated.trackingNumber,
+          estimatedDelivery: updated.estimatedDelivery,
+          shippingNotes: updated.shippingNotes,
+          saleFolio: updated.folio,
+        }).catch(console.error);
+      }
+    }
+    showToast(`Envío de ${updated.folio} actualizado.`);
+  };
+
+  const handleDeleteSale = (saleId: string) => {
+    if (!activeTenant) return;
+    const target = activeDb.sales.find((s) => s.id === saleId);
+    if (!target) return;
+    updateActiveDb((prev) => ({
+      ...prev,
+      sales: prev.sales.filter((s) => s.id !== saleId),
+    }));
+    if (mode === 'cloud') {
+      deleteTenantDoc(activeTenant.id, 'sales', saleId).catch(console.error);
+    }
+    showToast(`Venta ${target.folio} eliminada del historial.`);
+  };
+
+  const handleClearSalesHistory = () => {
+    if (!activeTenant) return;
+    const ids = activeDb.sales.map((s) => s.id);
+    if (ids.length === 0) return;
+    updateActiveDb((prev) => ({
+      ...prev,
+      sales: [],
+    }));
+    if (mode === 'cloud') {
+      deleteTenantSalesBatchCloud(activeTenant.id, ids).catch(console.error);
+    }
+    showToast(`Historial de ventas borrado (${ids.length} registro${ids.length === 1 ? '' : 's'}).`);
   };
 
   const handleSaveProduct = (
@@ -553,6 +1180,42 @@ function KajaPOSApp() {
         buildPublicCatalogSnapshot(activeTenant, nextProducts, activeDb.settings)
       ).catch(console.error);
     }
+  };
+
+  const handleToggleOffer = (productId: string) => {
+    if (!activeTenant) return;
+    const target = activeDb.products.find((p) => p.id === productId);
+    if (!target) return;
+    const hasValidPrice =
+      typeof target.offerPrice === 'number' &&
+      target.offerPrice > 0 &&
+      target.offerPrice < target.price;
+    if (!hasValidPrice) {
+      showToast('Edita el producto para asignar un precio de oferta menor al precio normal.');
+      return;
+    }
+    const nextEnabled = !target.offerEnabled;
+    const updated: Product = {
+      ...target,
+      offerEnabled: nextEnabled,
+      updatedAt: new Date().toISOString(),
+    };
+    const nextProducts = activeDb.products.map((p) => (p.id === productId ? updated : p));
+    updateActiveDb((prev) => ({
+      ...prev,
+      products: nextProducts,
+    }));
+    if (mode === 'cloud') {
+      upsertTenantDoc(activeTenant.id, 'products', updated).catch(console.error);
+      savePublicCatalogCloud(
+        buildPublicCatalogSnapshot(activeTenant, nextProducts, activeDb.settings)
+      ).catch(console.error);
+    }
+    showToast(
+      nextEnabled
+        ? `Oferta activada en ${target.name} (${formatCurrency(target.offerPrice!, activeTenant.currency)}).`
+        : `Oferta desactivada en ${target.name}.`
+    );
   };
 
   const handleDeleteProduct = (productId: string) => {
@@ -641,12 +1304,25 @@ function KajaPOSApp() {
   };
 
   const handleSaveMember = (data: Omit<TenantMember, 'id' | 'createdAt'>) => {
-    if (!activeTenant) return { ok: false, error: 'Sin licencia activa.' };
+    if (!activeTenant) return { ok: false, error: 'Sin negocio activo.' };
     if (activeDb.members.length >= activeTenant.maxUsers) {
-      return { ok: false, error: 'Alcanzaste el límite de usuarios de esta licencia.' };
+      return { ok: false, error: 'Alcanzaste el límite de usuarios de tu plan actual.' };
+    }
+    const cleanUsername = data.username ? normalizeUsername(data.username) : undefined;
+    if (cleanUsername) {
+      const taken = activeDb.members.some(
+        (m) => m.username && normalizeUsername(m.username) === cleanUsername
+      );
+      if (taken) {
+        return {
+          ok: false,
+          error: `El subusuario @${cleanUsername} ya está en uso en esta caja.`,
+        };
+      }
     }
     const member: TenantMember = {
       ...data,
+      username: cleanUsername || undefined,
       id: `mem-${Date.now()}`,
       createdAt: new Date().toISOString(),
     };
@@ -656,6 +1332,55 @@ function KajaPOSApp() {
     }
     showToast(`Usuario ${member.name} agregado.`);
     return { ok: true };
+  };
+
+  const handleUpdateMemberCredentials = (
+    memberId: string,
+    payload: { username: string; passwordHash?: string; passwordSalt?: string }
+  ): { ok: boolean; error?: string } => {
+    if (!activeTenant) return { ok: false, error: 'Sin negocio activo.' };
+    const cleanUsername = normalizeUsername(payload.username);
+    if (cleanUsername.length < 3) {
+      return { ok: false, error: 'El usuario debe tener al menos 3 caracteres.' };
+    }
+    const conflict = activeDb.members.some(
+      (m) => m.id !== memberId && m.username && normalizeUsername(m.username) === cleanUsername
+    );
+    if (conflict) {
+      return {
+        ok: false,
+        error: `El usuario @${cleanUsername} ya está asignado a otro usuario.`,
+      };
+    }
+    const target = activeDb.members.find((m) => m.id === memberId);
+    if (!target) return { ok: false, error: 'Usuario no encontrado.' };
+    const updated: TenantMember = {
+      ...target,
+      username: cleanUsername,
+      passwordHash: payload.passwordHash,
+      passwordSalt: payload.passwordSalt,
+    };
+    updateActiveDb((prev) => ({
+      ...prev,
+      members: prev.members.map((m) => (m.id === memberId ? updated : m)),
+    }));
+    if (mode === 'cloud') {
+      upsertTenantDoc(activeTenant.id, 'members', updated).catch(console.error);
+    }
+    showToast(`Credenciales actualizadas para @${cleanUsername}.`);
+    return { ok: true };
+  };
+
+  const handleCloseRegister = (closure: CashClosure) => {
+    if (!activeTenant) return;
+    updateActiveDb((prev) => ({
+      ...prev,
+      cashClosures: [closure, ...(prev.cashClosures || [])],
+    }));
+    if (mode === 'cloud') {
+      upsertTenantDoc(activeTenant.id, 'cashClosures', closure).catch(console.error);
+    }
+    showToast(`Corte de caja ${closure.folio} registrado.`);
   };
 
   const handleToggleMember = (memberId: string) => {
@@ -692,7 +1417,7 @@ function KajaPOSApp() {
         buildPublicCatalogSnapshot(activeTenant, activeDb.products, next)
       ).catch(console.error);
     }
-    showToast('Configuración de tickets y pasarela guardada.');
+    showToast('Apariencia y configuración guardadas.');
   };
 
   const navItems: { id: ActiveTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -701,8 +1426,7 @@ function KajaPOSApp() {
     { id: 'credits', label: 'Créditos', icon: Wallet },
     { id: 'sales', label: 'Ventas', icon: Receipt },
     { id: 'users', label: 'Usuarios', icon: Users },
-    { id: 'gateway', label: 'Tickets y pagos', icon: Settings2 },
-    { id: 'licenses', label: 'Licencia', icon: KeyRound },
+    { id: 'gateway', label: 'Personalizar y pagos', icon: Palette },
   ];
 
   const pageTitles: Record<ActiveTab, string> = {
@@ -711,8 +1435,7 @@ function KajaPOSApp() {
     credits: 'Créditos y abonos',
     sales: 'Historial de ventas',
     users: 'Control de usuarios',
-    gateway: 'Tickets, WhatsApp y pasarela',
-    licenses: 'Estado de licencia',
+    gateway: 'Personalización y pagos',
   };
 
   const mobileTitles: Record<ActiveTab, string> = {
@@ -721,8 +1444,7 @@ function KajaPOSApp() {
     credits: 'Créditos',
     sales: 'Ventas',
     users: 'Usuarios',
-    gateway: 'Tickets',
-    licenses: 'Licencia',
+    gateway: 'Personalizar',
   };
 
   if (mode === 'landing') {
@@ -730,7 +1452,12 @@ function KajaPOSApp() {
       <>
         <LandingScreen
           onGoogleLogin={handleGoogleLogin}
-          onEnterDemo={() => setMode('demo')}
+          onEnterDemo={() => {
+            saveSession(null);
+            setLicenseSession(null);
+            setMode('demo');
+          }}
+          onCheckUsername={handleCheckClientUsername}
           onUnlockWithKey={handleUnlockWithKey}
           authLoading={authLoading || cloudLoading}
           authError={authError}
@@ -740,39 +1467,111 @@ function KajaPOSApp() {
     );
   }
 
+  const sidebarDark = activeBranding.sidebarStyle === 'dark';
+  const sidebarTinted = activeBranding.sidebarStyle === 'tinted';
+  const headerDark = activeBranding.headerStyle === 'dark';
+  const headerBrand = activeBranding.headerStyle === 'brand';
+
   return (
-    <div className="min-h-screen bg-[#F6F7F9] flex flex-col lg:flex-row">
+    <div
+      style={brandCssVars as React.CSSProperties}
+      data-brand-corners={activeBranding.cornerStyle}
+      data-brand-density={activeBranding.density || 'comfortable'}
+      className="min-h-screen bg-[#F6F7F9] flex flex-col lg:flex-row"
+    >
       {/* Desktop sidebar */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r border-[#E4E7EC] bg-white">
-        <div className="flex h-16 items-center justify-between px-5 border-b border-[#E4E7EC]">
-          <span className="text-xl font-bold tracking-tight text-[#111827] font-display">
-            KajaPOS
-          </span>
-          <span className="text-[11px] font-medium text-[#667085]">
-            {mode === 'cloud' ? 'Nube' : 'Demo'}
+      <aside
+        style={
+          sidebarDark
+            ? { backgroundColor: '#0F172A', borderColor: '#1E293B', color: '#E2E8F0' }
+            : sidebarTinted
+            ? { backgroundColor: hexToRgba(activeBranding.primaryColor, 0.06) }
+            : undefined
+        }
+        className={`hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r ${
+          sidebarDark ? 'border-[#1E293B] bg-[#0F172A] text-[#E2E8F0]' : 'border-[#E4E7EC] bg-white'
+        }`}
+      >
+        <div
+          className={`flex h-16 items-center justify-between gap-2 px-4 border-b ${
+            sidebarDark ? 'border-[#1E293B]' : 'border-[#E4E7EC]'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            {activeBranding.showLogoInPos && activeBranding.logoUrl ? (
+              <img
+                src={activeBranding.logoUrl}
+                alt={`Logo de ${displayBrandName}`}
+                referrerPolicy="no-referrer"
+                className={`h-8 w-8 object-contain bg-white p-0.5 shrink-0 border border-black/10 ${brandCorner.control}`}
+              />
+            ) : (
+              <div
+                style={{
+                  backgroundColor: 'var(--brand-primary)',
+                  color: 'var(--brand-primary-text)',
+                }}
+                className={`flex h-8 w-8 items-center justify-center text-xs font-bold font-display shrink-0 ${brandCorner.control}`}
+              >
+                {getBusinessInitials(displayBrandName)}
+              </div>
+            )}
+            <span
+              className={`text-base font-bold tracking-tight font-display truncate ${
+                sidebarDark ? 'text-white' : 'text-[#111827]'
+              }`}
+            >
+              {displayBrandName}
+            </span>
+          </div>
+          <span
+            className={`text-[11px] font-medium shrink-0 ${
+              sidebarDark ? 'text-[#94A3B8]' : 'text-[#667085]'
+            }`}
+          >
+            {mode === 'cloud' ? 'Nube' : licenseSession ? 'Conectado' : 'Demo'}
           </span>
         </div>
 
-        {/* Independent tenant selector */}
-        <div className="p-4 border-b border-[#E4E7EC]">
-          <label htmlFor="desktop-tenant-select" className="block text-[11px] font-medium text-[#667085]">
-            Base de datos activa
-          </label>
-          <select
-            id="desktop-tenant-select"
-            value={activeTenant?.id || ''}
-            onChange={(e) => setActiveTenantId(e.target.value)}
-            className="mt-1.5 w-full rounded-lg border border-[#D0D5DD] bg-[#F9FAFB] px-2.5 py-2 text-xs font-semibold text-[#111827] focus:border-[#0F766E] focus:outline-none"
-          >
-            {tenants.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.businessName} {t.status === 'suspended' ? '(Cerrada)' : ''}
-              </option>
-            ))}
-          </select>
-          <p className="mt-1.5 text-[11px] text-[#667085] font-mono truncate">
-            {activeTenant?.licenseKey}
-          </p>
+        {/* Independent store selector (demo/superadmin) or active store info */}
+        <div className={`p-4 border-b ${sidebarDark ? 'border-[#1E293B]' : 'border-[#E4E7EC]'}`}>
+          {licenseSession ? (
+            <div>
+              <p className={`text-[11px] font-medium ${sidebarDark ? 'text-[#94A3B8]' : 'text-[#667085]'}`}>
+                Sucursal activa
+              </p>
+              <p className={`mt-1 text-sm font-semibold truncate ${sidebarDark ? 'text-white' : 'text-[#111827]'}`}>
+                {displayBrandName}
+              </p>
+              <p
+                style={sidebarDark ? { color: '#CBD5E1' } : { color: 'var(--brand-primary)' }}
+                className="mt-0.5 text-[11px] font-mono truncate"
+              >
+                @{licenseSession.clientUsername}
+              </p>
+            </div>
+          ) : (
+            <>
+              <label
+                htmlFor="desktop-tenant-select"
+                className={`block text-[11px] font-medium ${sidebarDark ? 'text-[#94A3B8]' : 'text-[#667085]'}`}
+              >
+                Negocio activo
+              </label>
+              <select
+                id="desktop-tenant-select"
+                value={activeTenant?.id || ''}
+                onChange={(e) => setActiveTenantId(e.target.value)}
+                className="mt-1.5 w-full rounded-lg border border-[#D0D5DD] bg-[#F9FAFB] px-2.5 py-2 text-xs font-semibold text-[#111827] focus:border-[var(--brand-primary)] focus:outline-none"
+              >
+                {tenants.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.businessName}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
         </div>
 
         <nav aria-label="Navegación principal" className="flex-1 overflow-y-auto p-3 space-y-1">
@@ -783,9 +1582,18 @@ function KajaPOSApp() {
                 key={id}
                 type="button"
                 onClick={() => setActiveTab(id)}
-                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap ${
+                style={
                   active
-                    ? 'bg-[#F0FDFA] text-[#0F766E] font-semibold'
+                    ? sidebarDark
+                      ? { backgroundColor: 'var(--brand-primary)', color: 'var(--brand-primary-text)' }
+                      : { backgroundColor: 'var(--brand-soft)', color: 'var(--brand-primary)' }
+                    : undefined
+                }
+                className={`flex w-full items-center gap-3 px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap ${brandCorner.control} ${
+                  active
+                    ? 'font-semibold'
+                    : sidebarDark
+                    ? 'text-[#CBD5E1] hover:bg-white/10 hover:text-white'
                     : 'text-[#475467] hover:bg-[#F2F4F7] hover:text-[#111827]'
                 }`}
               >
@@ -796,24 +1604,36 @@ function KajaPOSApp() {
           })}
         </nav>
 
-        <div className="p-4 border-t border-[#E4E7EC] space-y-2.5">
+        <div className={`p-4 border-t space-y-2.5 ${sidebarDark ? 'border-[#1E293B]' : 'border-[#E4E7EC]'}`}>
           <div className="text-xs">
-            <p className="font-semibold text-[#111827] truncate">{currentUserName}</p>
-            <p className="text-[#667085]">{roleLabel(currentRole)}</p>
+            <p className={`font-semibold truncate ${sidebarDark ? 'text-white' : 'text-[#111827]'}`}>
+              {currentUserName}
+            </p>
+            <p className={sidebarDark ? 'text-[#94A3B8]' : 'text-[#667085]'}>{roleLabel(currentRole)}</p>
           </div>
-          <PWAInstallButton compact />
+          <PWAInstallButton
+            compact
+            label="Instalar App Vendedor"
+            appTitle="KajaPOS Negocio"
+            darkSurface={sidebarDark}
+            showHelperFallback
+          />
           <button
             type="button"
             onClick={() => setShareCatalogOpen(true)}
-            className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB]"
+            className={`flex w-full items-center justify-center gap-2 border border-[#D0D5DD] bg-white px-3 py-2 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB] ${brandCorner.control}`}
           >
-            <Store className="h-3.5 w-3.5 text-[#0F766E]" />
+            <Store className="h-3.5 w-3.5 text-[var(--brand-primary)]" />
             Compartir catálogo
           </button>
           <button
             type="button"
             onClick={handleLogout}
-            className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#D0D5DD] px-3 py-2 text-xs font-semibold text-[#344054] hover:bg-[#F9FAFB]"
+            className={`flex w-full items-center justify-center gap-2 border px-3 py-2 text-xs font-semibold ${brandCorner.control} ${
+              sidebarDark
+                ? 'border-[#334155] text-[#E2E8F0] hover:bg-white/10'
+                : 'border-[#D0D5DD] text-[#344054] hover:bg-[#F9FAFB]'
+            }`}
           >
             <LogOut className="h-3.5 w-3.5" />
             Salir
@@ -823,55 +1643,202 @@ function KajaPOSApp() {
 
       {/* Main area */}
       <div className="flex-1 lg:pl-64 flex flex-col min-h-screen pb-16 lg:pb-0">
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-3 border-b border-[#E4E7EC] bg-white px-4 sm:px-6">
+        <header
+          style={
+            headerBrand
+              ? {
+                  backgroundColor: 'var(--brand-primary)',
+                  color: 'var(--brand-primary-text)',
+                  borderColor: 'transparent',
+                }
+              : headerDark
+              ? { backgroundColor: '#0F172A', color: '#FFFFFF', borderColor: '#1E293B' }
+              : undefined
+          }
+          className={`sticky top-0 z-20 flex h-16 items-center justify-between gap-3 border-b px-4 sm:px-6 ${
+            headerBrand || headerDark ? '' : 'border-[#E4E7EC] bg-white text-[#111827]'
+          }`}
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Abrir menú de navegación"
-              className="lg:hidden rounded-lg border border-[#E4E7EC] p-2 text-[#111827] hover:bg-[#F2F4F7] shrink-0"
+              className={`lg:hidden rounded-lg border p-2 shrink-0 ${
+                headerBrand || headerDark
+                  ? 'border-white/25 text-white hover:bg-white/10'
+                  : 'border-[#E4E7EC] text-[#111827] hover:bg-[#F2F4F7]'
+              }`}
             >
               <Menu className="h-4 w-4" />
             </button>
-            <h1 className="text-base sm:text-lg font-bold tracking-tight text-[#111827] font-display whitespace-nowrap">
+            <h1 className="text-base sm:text-lg font-bold tracking-tight font-display whitespace-nowrap truncate">
               <span className="sm:hidden">{mobileTitles[activeTab]}</span>
               <span className="hidden sm:inline">{pageTitles[activeTab]}</span>
             </h1>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <select
-              aria-label="Cambiar negocio"
-              value={activeTenant?.id || ''}
-              onChange={(e) => setActiveTenantId(e.target.value)}
-              className="lg:hidden max-w-[155px] rounded-lg border border-[#D0D5DD] bg-[#F9FAFB] px-2.5 py-1.5 text-xs font-semibold text-[#111827] truncate"
-            >
-              {tenants.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.businessName}
-                </option>
-              ))}
-            </select>
-            <span
-              className={`hidden sm:inline text-xs font-medium whitespace-nowrap ${
-                licenseEval.usable ? 'text-[#15803D]' : 'text-[#B91C1C]'
-              }`}
-            >
-              {licenseEval.label}
-            </span>
+          <div className="flex items-center gap-2.5 shrink-0">
+            {activeBranding.welcomeMessage ? (
+              <span
+                className={`hidden md:inline text-xs font-medium truncate max-w-[260px] ${
+                  headerBrand || headerDark ? 'opacity-90' : 'text-[#667085]'
+                }`}
+              >
+                {activeBranding.welcomeMessage}
+              </span>
+            ) : null}
+
+            {/* Web-order Notification Bell */}
+            <div ref={orderBellRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setOrderBellOpen((open) => !open);
+                  setUnreadOrderAlerts(0);
+                }}
+                aria-label="Notificaciones de pedidos web"
+                className={`relative inline-flex h-9 w-9 items-center justify-center rounded-lg border transition-colors ${
+                  headerBrand || headerDark
+                    ? 'border-white/25 text-white hover:bg-white/10'
+                    : unreadOrderAlerts > 0
+                    ? 'border-[#EA580C]/40 bg-[#FFF7ED] text-[#C2410C] hover:bg-[#FFEDD5]'
+                    : 'border-[#E4E7EC] bg-white text-[#475467] hover:bg-[#F2F4F7]'
+                }`}
+              >
+                <Bell className="h-4 w-4" />
+                {(unreadOrderAlerts > 0 || pendingOrders.length > 0) && (
+                  <span
+                    className={`absolute -right-1 -top-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 font-mono text-[10px] font-bold text-white ${
+                      unreadOrderAlerts > 0 ? 'bg-[#DC2626]' : 'bg-[var(--brand-primary)]'
+                    }`}
+                  >
+                    {unreadOrderAlerts > 0 ? unreadOrderAlerts : pendingOrders.length}
+                  </span>
+                )}
+              </button>
+
+              {orderBellOpen && (
+                <div
+                  role="dialog"
+                  aria-label="Pedidos de la tienda web"
+                  className="absolute right-0 mt-2 w-80 max-w-[90vw] overflow-hidden rounded-xl border border-[#E4E7EC] bg-white text-[#111827] shadow-xl z-40"
+                >
+                  <div className="flex items-center justify-between border-b border-[#E4E7EC] px-4 py-3">
+                    <div>
+                      <p className="text-xs font-bold text-[#111827]">Pedidos de tienda web</p>
+                      <p className="text-[11px] text-[#667085]">
+                        {pendingOrders.length === 0
+                          ? 'Sin pedidos pendientes'
+                          : `${pendingOrders.length} pendiente${pendingOrders.length === 1 ? '' : 's'} por atender`}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAlertSoundMuted((m) => !m)}
+                      title={alertSoundMuted ? 'Activar sonido' : 'Silenciar alertas'}
+                      aria-label={alertSoundMuted ? 'Activar sonido de alertas' : 'Silenciar alertas'}
+                      className="rounded-lg border border-[#E4E7EC] p-1.5 text-[#475467] hover:bg-[#F2F4F7]"
+                    >
+                      {alertSoundMuted ? (
+                        <VolumeX className="h-3.5 w-3.5 text-[#98A2B3]" />
+                      ) : (
+                        <Volume2 className="h-3.5 w-3.5 text-[var(--brand-primary)]" />
+                      )}
+                    </button>
+                  </div>
+
+                  {notifPermission === 'default' && (
+                    <div className="flex items-center justify-between gap-2 border-b border-[#E4E7EC] bg-[#F8FAFC] px-4 py-2 text-[11px]">
+                      <span className="text-[#475467]">Recibir avisos del navegador</span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const perm = await requestBrowserNotificationPermission();
+                          setNotifPermission(perm);
+                        }}
+                        className="font-semibold text-[var(--brand-primary)] hover:underline shrink-0"
+                      >
+                        Activar alertas
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="max-h-72 overflow-y-auto divide-y divide-[#F2F4F7]">
+                    {pendingOrders.length === 0 ? (
+                      <p className="px-4 py-6 text-center text-xs text-[#667085]">
+                        Cuando un cliente haga un pedido en tu tienda, aparecerá aquí al instante.
+                      </p>
+                    ) : (
+                      pendingOrders.slice(0, 8).map((ord) => (
+                        <button
+                          key={ord.id}
+                          type="button"
+                          onClick={() => {
+                            setOrderBellOpen(false);
+                            setUnreadOrderAlerts(0);
+                            setActiveTab('pos');
+                            setOpenOrdersSignal((s) => s + 1);
+                          }}
+                          className="flex w-full items-start justify-between gap-2 px-4 py-3 text-left hover:bg-[#F9FAFB] transition-colors"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-mono text-xs font-bold text-[#111827]">
+                              {ord.folio} · <span className="font-sans font-semibold">{ord.customerName}</span>
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-[#667085] truncate">
+                              {ord.itemCount} art. ·{' '}
+                              {ord.deliveryMethod === 'domicilio' ? 'Envío a domicilio' : 'Retiro en tienda'}
+                              {ord.transferReceiptUrl ? ' · Con comprobante' : ''}
+                            </p>
+                          </div>
+                          <span className="font-mono text-xs font-bold text-[var(--brand-primary)] shrink-0">
+                            {formatCurrency(ord.estimatedTotal, ord.currency)}
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {licenseSession ? (
+              <span
+                className={`lg:hidden max-w-[165px] truncate rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
+                  headerBrand || headerDark
+                    ? 'bg-white/15 text-white'
+                    : 'border border-[#E4E7EC] bg-[#F9FAFB] text-[#344054]'
+                }`}
+              >
+                {displayBrandName}
+              </span>
+            ) : (
+              <select
+                aria-label="Cambiar negocio"
+                value={activeTenant?.id || ''}
+                onChange={(e) => setActiveTenantId(e.target.value)}
+                className="lg:hidden max-w-[155px] rounded-lg border border-[#D0D5DD] bg-[#F9FAFB] px-2.5 py-1.5 text-xs font-semibold text-[#111827] truncate"
+              >
+                {tenants.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.businessName}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
         </header>
 
         <main className="flex-1 mx-auto w-full max-w-7xl px-4 sm:px-6 py-6">
-          {!licenseEval.usable && activeTab !== 'licenses' && activeTenant ? (
+          {!licenseEval.usable && activeTenant ? (
             <LicenseLockScreen
               tenant={activeTenant}
               evaluation={licenseEval}
-              canSwitchTenant={tenants.length > 1}
+              canSwitchTenant={tenants.length > 1 && !licenseSession}
               onSwitchTenant={() => {
                 const other = tenants.find((t) => evaluateLicenseStatus(t).usable);
                 if (other) setActiveTenantId(other.id);
-                else setActiveTab('licenses');
               }}
             />
           ) : (
@@ -883,8 +1850,35 @@ function KajaPOSApp() {
                   currency={activeTenant.currency}
                   products={activeDb.products}
                   customers={activeDb.customers}
+                  members={activeDb.members}
                   settings={activeDb.settings}
-                  cashierName={currentUserName}
+                  cashierName={activeCashier?.name || currentUserName}
+                  activeCashier={activeCashier}
+                  isDemoMode={mode !== 'cloud'}
+                  pendingOrders={pendingOrders}
+                  openOrdersSignal={openOrdersSignal}
+                  onUpdatePendingOrderStatus={handleUpdatePendingOrderStatus}
+                  onOpenShareCatalog={() => {
+                    if (mode === 'cloud' && activeTenant) {
+                      savePublicCatalogCloud(
+                        buildPublicCatalogSnapshot(activeTenant, activeDb.products, activeDb.settings)
+                      ).catch(console.error);
+                    }
+                    setShareCatalogOpen(true);
+                  }}
+                  onCashierSignIn={(member) => {
+                    setCashierSessions((prev) => ({ ...prev, [activeTenant.id]: member.id }));
+                    setSalesSessions((prev) =>
+                      prev[activeTenant.id] ? prev : { ...prev, [activeTenant.id]: member.id }
+                    );
+                  }}
+                  onCashierSignOut={() =>
+                    setCashierSessions((prev) => {
+                      const next = { ...prev };
+                      delete next[activeTenant.id];
+                      return next;
+                    })
+                  }
                   onCompleteSale={handleCompleteSale}
                 />
               )}
@@ -893,9 +1887,11 @@ function KajaPOSApp() {
                   key={activeTenant.id}
                   currency={activeTenant.currency}
                   products={activeDb.products}
+                  defaultTaxRate={activeDb.settings.taxRate}
                   canEdit={canPerform(currentRole, 'inventory_edit')}
                   onSaveProduct={handleSaveProduct}
                   onAdjustStock={handleAdjustStock}
+                  onToggleOffer={handleToggleOffer}
                   onDeleteProduct={handleDeleteProduct}
                   onOpenShareCatalog={() => setShareCatalogOpen(true)}
                 />
@@ -920,7 +1916,27 @@ function KajaPOSApp() {
                   currency={activeTenant.currency}
                   sales={activeDb.sales}
                   customers={activeDb.customers}
+                  members={activeDb.members}
+                  cashClosures={activeDb.cashClosures || []}
                   settings={activeDb.settings}
+                  isDemoMode={mode !== 'cloud'}
+                  initialAuthMember={activeSalesMember}
+                  onAuthSignIn={(member) =>
+                    setSalesSessions((prev) => ({ ...prev, [activeTenant.id]: member.id }))
+                  }
+                  onAuthSignOut={() =>
+                    setSalesSessions((prev) => {
+                      const next = { ...prev };
+                      delete next[activeTenant.id];
+                      return next;
+                    })
+                  }
+                  onCloseRegister={handleCloseRegister}
+                  onUpdateSaleShipping={handleUpdateSaleShipping}
+                  canDeleteSales={currentRole === 'owner' || currentRole === 'manager'}
+                  onDeleteSale={handleDeleteSale}
+                  onClearSalesHistory={handleClearSalesHistory}
+                  onSetupInitialSubUser={handleUpdateMemberCredentials}
                 />
               )}
               {activeTab === 'users' && activeTenant && (
@@ -930,6 +1946,7 @@ function KajaPOSApp() {
                   maxUsers={activeTenant.maxUsers}
                   canManage={canPerform(currentRole, 'users')}
                   onSaveMember={handleSaveMember}
+                  onUpdateMemberCredentials={handleUpdateMemberCredentials}
                   onToggleMember={handleToggleMember}
                   onDeleteMember={handleDeleteMember}
                 />
@@ -944,19 +1961,12 @@ function KajaPOSApp() {
                   onSaveSettings={handleSaveSettings}
                 />
               )}
-              {activeTab === 'licenses' && activeTenant && (
-                <LicenseStatusView
-                  tenant={activeTenant}
-                  evaluation={licenseEval}
-                  memberCount={activeDb.members.length}
-                />
-              )}
             </>
           )}
         </main>
       </div>
 
-      {/* Mobile slide-out menu drawer (all 7 sections) */}
+      {/* Mobile slide-out menu drawer (all 6 sections) */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden bg-black/45">
           <div
@@ -965,8 +1975,10 @@ function KajaPOSApp() {
             aria-label="Menú completo"
             className="flex h-full w-72 max-w-[82vw] flex-col bg-white border-r border-[#E4E7EC]"
           >
-            <div className="flex h-16 items-center justify-between px-5 border-b border-[#E4E7EC]">
-              <span className="text-lg font-bold text-[#111827] font-display">KajaPOS</span>
+            <div className="flex h-16 items-center justify-between gap-2 px-5 border-b border-[#E4E7EC]">
+              <span className="text-lg font-bold text-[#111827] font-display truncate">
+                {displayBrandName}
+              </span>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
@@ -987,10 +1999,13 @@ function KajaPOSApp() {
                       setActiveTab(id);
                       setMobileMenuOpen(false);
                     }}
-                    className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium ${
+                    style={
                       active
-                        ? 'bg-[#F0FDFA] text-[#0F766E] font-semibold'
-                        : 'text-[#475467] hover:bg-[#F2F4F7]'
+                        ? { backgroundColor: 'var(--brand-soft)', color: 'var(--brand-primary)' }
+                        : undefined
+                    }
+                    className={`flex w-full items-center gap-3 px-3 py-2.5 text-sm font-medium ${brandCorner.control} ${
+                      active ? 'font-semibold' : 'text-[#475467] hover:bg-[#F2F4F7]'
                     }`}
                   >
                     <Icon className="h-4 w-4 shrink-0" />
@@ -1004,7 +2019,12 @@ function KajaPOSApp() {
                 <p className="font-semibold text-[#111827] truncate">{currentUserName}</p>
                 <p className="text-[#667085]">{roleLabel(currentRole)}</p>
               </div>
-              <PWAInstallButton compact />
+              <PWAInstallButton
+                compact
+                label="Instalar App Vendedor"
+                appTitle="KajaPOS Negocio"
+                showHelperFallback
+              />
               <button
                 type="button"
                 onClick={() => {
@@ -1013,7 +2033,7 @@ function KajaPOSApp() {
                 }}
                 className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-xs font-semibold text-[#344054]"
               >
-                <Store className="h-3.5 w-3.5 text-[#0F766E]" />
+                <Store className="h-3.5 w-3.5 text-[var(--brand-primary)]" />
                 Compartir catálogo
               </button>
               <button
@@ -1048,8 +2068,8 @@ function KajaPOSApp() {
             { id: 'pos', label: 'Caja', icon: ShoppingCart },
             { id: 'inventory', label: 'Stock', icon: Package },
             { id: 'credits', label: 'Créditos', icon: Wallet },
-            { id: 'gateway', label: 'Tickets', icon: CreditCard },
-            { id: 'licenses', label: 'Licencia', icon: KeyRound },
+            { id: 'sales', label: 'Ventas', icon: Receipt },
+            { id: 'gateway', label: 'Personalizar', icon: Palette },
           ] as const
         ).map(({ id, label, icon: Icon }) => {
           const active = activeTab === id;
@@ -1058,8 +2078,9 @@ function KajaPOSApp() {
               key={id}
               type="button"
               onClick={() => setActiveTab(id)}
+              style={active ? { color: 'var(--brand-primary)' } : undefined}
               className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1 text-[10px] font-medium ${
-                active ? 'text-[#0F766E] font-semibold' : 'text-[#667085]'
+                active ? 'font-semibold' : 'text-[#667085]'
               }`}
             >
               <Icon className="h-4 w-4" />
@@ -1081,9 +2102,22 @@ function KajaPOSApp() {
       {toast && (
         <div
           role="status"
-          className="fixed top-20 right-4 z-50 rounded-lg bg-[#111827] px-4 py-2.5 text-xs font-semibold text-white shadow-lg"
+          className="fixed top-20 right-4 z-50 flex max-w-sm items-center gap-3 rounded-lg bg-[#111827] px-4 py-2.5 text-xs font-semibold text-white shadow-lg"
         >
-          {toast}
+          <span className="leading-snug">{toast}</span>
+          {toastAction && (
+            <button
+              type="button"
+              onClick={() => {
+                toastAction.onClick();
+                setToast(null);
+                setToastAction(null);
+              }}
+              className="rounded-md bg-[#EA580C] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#C2410C] shrink-0"
+            >
+              {toastAction.label}
+            </button>
+          )}
         </div>
       )}
       <OfflineIndicator />

@@ -198,7 +198,7 @@ export const CreditsView: React.FC<CreditsViewProps> = ({
         </div>
         <div className="rounded-xl border border-[#E4E7EC] bg-white px-5 py-4">
           <p className="text-xs font-medium text-[#667085]">Abonos cobrados</p>
-          <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-[#0F766E]">
+          <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-[var(--brand-primary)]">
             {formatCurrency(totalCollected, currency)}
           </p>
         </div>
@@ -215,7 +215,7 @@ export const CreditsView: React.FC<CreditsViewProps> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar cliente o folio..."
-              className="w-full rounded-lg border border-[#D0D5DD] bg-white pl-9 pr-3.5 py-2 text-sm text-[#111827] focus:border-[#0F766E] focus:outline-none"
+              className="w-full rounded-lg border border-[#D0D5DD] bg-white pl-9 pr-3.5 py-2 text-sm text-[#111827] focus:border-[var(--brand-primary)] focus:outline-none"
             />
           </div>
           <div
@@ -248,7 +248,7 @@ export const CreditsView: React.FC<CreditsViewProps> = ({
             setCustError(null);
             setCustomerModalOpen(true);
           }}
-          className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#0F766E] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0D645E] whitespace-nowrap shrink-0"
+          className="inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--brand-primary)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--brand-primary-hover)] whitespace-nowrap shrink-0"
         >
           <UserPlus className="h-4 w-4" />
           Nuevo cliente
@@ -335,7 +335,7 @@ export const CreditsView: React.FC<CreditsViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => openAbono(credit)}
-                                className="rounded-lg bg-[#0F766E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0D645E] whitespace-nowrap"
+                                className="rounded-lg bg-[var(--brand-primary)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)] whitespace-nowrap"
                               >
                                 Registrar abono
                               </button>
@@ -369,7 +369,7 @@ export const CreditsView: React.FC<CreditsViewProps> = ({
                     Usado: <strong className="font-mono text-[#111827]">{formatCurrency(c.usedCredit, currency)}</strong>
                   </span>
                   <span className="text-[#667085]">
-                    Disp.: <strong className="font-mono text-[#0F766E]">{formatCurrency(avail, currency)}</strong>
+                    Disp.: <strong className="font-mono text-[var(--brand-primary)]">{formatCurrency(avail, currency)}</strong>
                   </span>
                 </div>
               </div>
@@ -509,7 +509,7 @@ export const CreditsView: React.FC<CreditsViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="rounded-lg bg-[#0F766E] px-5 py-2 text-sm font-semibold text-white hover:bg-[#0D645E]"
+                  className="rounded-lg bg-[var(--brand-primary)] px-5 py-2 text-sm font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
                 >
                   Aplicar abono
                 </button>
@@ -594,7 +594,7 @@ export const CreditsView: React.FC<CreditsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setAbonoReceipt(null)}
-                  className="rounded-lg bg-[#0F766E] px-3 py-2 text-xs font-semibold text-white hover:bg-[#0D645E]"
+                  className="rounded-lg bg-[var(--brand-primary)] px-3 py-2 text-xs font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
                 >
                   Listo
                 </button>
@@ -696,7 +696,7 @@ export const CreditsView: React.FC<CreditsViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] px-5 py-2 text-sm font-semibold text-white hover:bg-[#0D645E]"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--brand-primary)] px-5 py-2 text-sm font-semibold text-white hover:bg-[var(--brand-primary-hover)]"
                 >
                   <Plus className="h-4 w-4" />
                   Guardar cliente
