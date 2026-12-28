@@ -125,9 +125,89 @@ jobs:
               });
             });
 
+          const rawBase = (process.env.BASE_URL || 'https://willalvarezwa01-a11y.github.io/KajaPOS').trim().replace(/\/+$/, '');
+          const parsed = new URL(rawBase);
+          const basePath = parsed.pathname.replace(/\/+$/, '');
+          const joinPath = (rel) => `${basePath}/${rel}`.replace(/\/+/g, '/');
+          const versionName = process.env.VERSION_NAME || '1.0.1';
+          const versionCode = Number(process.env.VERSION_CODE) || 101;
+
+          const apps = [
+            {
+              folder: 'apk-vendedor',
+              outputName: 'KajaPOS-Vendedor.apk',
+              packageId: 'com.kajapos.vendedor',
+              name: 'KajaPOS Negocio',
+              launcherName: 'KajaPOS',
+              themeColor: '#0F766E',
+              backgroundColor: '#F6F7F9',
+              startUrl: joinPath('?app=vendedor'),
+              manifest: joinPath('manifest.webmanifest'),
+              localIcon: 'http://127.0.0.1:4199/pwa-512x512.png',
+              localMaskableIcon: 'http://127.0.0.1:4199/pwa-maskable-512x512.png',
+              orientation: 'any',
+            },
+            {
+              folder: 'apk-tienda',
+              outputName: 'KajaPOS-Tienda.apk',
+              packageId: 'com.kajapos.tienda',
+              name: 'KajaPOS Tienda',
+              launcherName: 'Tienda Kaja',
+              themeColor: '#EA580C',
+              backgroundColor: '#F6F7F9',
+              startUrl: joinPath('catalogo.html'),
+              manifest: joinPath('manifest-tienda.webmanifest'),
+              localIcon: 'http://127.0.0.1:4199/tienda-512x512.png',
+              localMaskableIcon: 'http://127.0.0.1:4199/tienda-maskable-512x512.png',
+              orientation: 'portrait',
+            },
+            {
+              folder: 'apk-admin',
+              outputName: 'KajaPOS-Admin.apk',
+              packageId: 'com.kajapos.admin',
+              name: 'KajaPOS Admin',
+              launcherName: 'Kaja Admin',
+              themeColor: '#0F172A',
+              backgroundColor: '#0F172A',
+              startUrl: joinPath('admin.html'),
+              manifest: joinPath('manifest-admin.webmanifest'),
+              localIcon: 'http://127.0.0.1:4199/admin-512x512.png',
+              localMaskableIcon: 'http://127.0.0.1:4199/admin-maskable-512x512.png',
+              orientation: 'any',
+            },
+          ];
+
+          const manifestByRoute = new Map(
+            apps.map((app) => [
+              `__manifest/${app.folder}.webmanifest`,
+              JSON.stringify({
+                id: `${parsed.origin}${app.startUrl}`,
+                name: app.name,
+                short_name: app.launcherName,
+                description: app.name,
+                start_url: `${parsed.origin}${app.startUrl}`,
+                scope: `${parsed.origin}${basePath || '/'}`,
+                display: 'standalone',
+                orientation: app.orientation,
+                theme_color: app.themeColor,
+                background_color: app.backgroundColor,
+                lang: 'es',
+                icons: [
+                  { src: app.localIcon, sizes: '512x512', type: 'image/png', purpose: 'any' },
+                  { src: app.localMaskableIcon, sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+                ],
+              }),
+            ])
+          );
+
           const publicDir = path.resolve('public');
           const server = http.createServer((req, res) => {
             const cleanUrl = (req.url || '/').split('?')[0].replace(/^\/+/, '');
+            if (manifestByRoute.has(cleanUrl)) {
+              res.writeHead(200, { 'Content-Type': 'application/manifest+json; charset=utf-8' });
+              res.end(manifestByRoute.get(cleanUrl));
+              return;
+            }
             const filePath = path.join(publicDir, cleanUrl);
             if (!filePath.startsWith(publicDir) || !fs.existsSync(filePath)) {
               res.writeHead(404);
@@ -143,62 +223,12 @@ jobs:
           (async () => {
             await new Promise((resolve) => server.listen(4199, '127.0.0.1', resolve));
             try {
-              const rawBase = (process.env.BASE_URL || 'https://willalvarezwa01-a11y.github.io/KajaPOS').trim().replace(/\/+$/, '');
-              const parsed = new URL(rawBase);
-              const basePath = parsed.pathname.replace(/\/+$/, '');
-              const joinPath = (rel) => `${basePath}/${rel}`.replace(/\/+/g, '/');
-              const versionName = process.env.VERSION_NAME || '1.0.1';
-              const versionCode = Number(process.env.VERSION_CODE) || 101;
-
-              const apps = [
-                {
-                  folder: 'apk-vendedor',
-                  outputName: 'KajaPOS-Vendedor.apk',
-                  packageId: 'com.kajapos.vendedor',
-                  name: 'KajaPOS Negocio',
-                  launcherName: 'KajaPOS',
-                  themeColor: '#0F766E',
-                  backgroundColor: '#F6F7F9',
-                  startUrl: joinPath('?app=vendedor'),
-                  manifest: joinPath('manifest.webmanifest'),
-                  localIcon: 'http://127.0.0.1:4199/pwa-512x512.png',
-                  localMaskableIcon: 'http://127.0.0.1:4199/pwa-maskable-512x512.png',
-                  orientation: 'any',
-                },
-                {
-                  folder: 'apk-tienda',
-                  outputName: 'KajaPOS-Tienda.apk',
-                  packageId: 'com.kajapos.tienda',
-                  name: 'KajaPOS Tienda',
-                  launcherName: 'Tienda Kaja',
-                  themeColor: '#EA580C',
-                  backgroundColor: '#F6F7F9',
-                  startUrl: joinPath('catalogo.html'),
-                  manifest: joinPath('manifest-tienda.webmanifest'),
-                  localIcon: 'http://127.0.0.1:4199/tienda-512x512.png',
-                  localMaskableIcon: 'http://127.0.0.1:4199/tienda-maskable-512x512.png',
-                  orientation: 'portrait',
-                },
-                {
-                  folder: 'apk-admin',
-                  outputName: 'KajaPOS-Admin.apk',
-                  packageId: 'com.kajapos.admin',
-                  name: 'KajaPOS Admin',
-                  launcherName: 'Kaja Admin',
-                  themeColor: '#0F172A',
-                  backgroundColor: '#0F172A',
-                  startUrl: joinPath('admin.html'),
-                  manifest: joinPath('manifest-admin.webmanifest'),
-                  localIcon: 'http://127.0.0.1:4199/admin-512x512.png',
-                  localMaskableIcon: 'http://127.0.0.1:4199/admin-maskable-512x512.png',
-                  orientation: 'any',
-                },
-              ];
-
               for (const app of apps) {
                 console.log(`\n=== Building ${app.outputName} (${app.packageId}) v${versionName} (${versionCode}) ===`);
                 const dir = path.resolve(app.folder);
                 fs.mkdirSync(dir, { recursive: true });
+                const prodWebManifestUrl = `${parsed.origin}${app.manifest}`;
+                const localWebManifestUrl = `http://127.0.0.1:4199/__manifest/${app.folder}.webmanifest`;
                 const twaManifest = {
                   packageId: app.packageId,
                   host: parsed.host,
@@ -225,7 +255,7 @@ jobs:
                   appVersionName: versionName,
                   shortcuts: [],
                   generatorApp: 'bubblewrap-cli',
-                  webManifestUrl: `${parsed.origin}${app.manifest}`,
+                  webManifestUrl: localWebManifestUrl,
                   fallbackType: 'customtabs',
                   features: {},
                   alphaDependencies: { enabled: false },
@@ -247,6 +277,32 @@ jobs:
                 );
 
                 await runCmd('bubblewrap', ['update', '--skipVersionUpgrade'], dir);
+
+                const gradlePath = path.join(dir, 'app', 'build.gradle');
+                if (fs.existsSync(gradlePath)) {
+                  let gradleText = fs.readFileSync(gradlePath, 'utf8');
+                  gradleText = gradleText
+                    .split(localWebManifestUrl)
+                    .join(prodWebManifestUrl);
+                  fs.writeFileSync(gradlePath, gradleText);
+                }
+
+                const twaPath = path.join(dir, 'twa-manifest.json');
+                if (fs.existsSync(twaPath)) {
+                  try {
+                    const updatedManifest = JSON.parse(fs.readFileSync(twaPath, 'utf8'));
+                    updatedManifest.host = parsed.host;
+                    updatedManifest.startUrl = app.startUrl;
+                    updatedManifest.webManifestUrl = prodWebManifestUrl;
+                    updatedManifest.appVersionCode = versionCode;
+                    updatedManifest.appVersionName = versionName;
+                    updatedManifest.appVersion = versionName;
+                    fs.writeFileSync(twaPath, JSON.stringify(updatedManifest, null, 2));
+                  } catch {
+                    // non-fatal if manifest rewrite fails
+                  }
+                }
+
                 await runCmd('bubblewrap', ['build', '--skipPwaValidation'], dir);
 
                 const signedApk = path.join(dir, 'app-release-signed.apk');
